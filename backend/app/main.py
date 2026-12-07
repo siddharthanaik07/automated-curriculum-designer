@@ -13,6 +13,11 @@ from .config import get_groq_api_key, get_groq_model
 from .database import delete_curriculum, get_curriculum, init_db, list_curricula, save_curriculum
 from .groq_service import CurriculumGenerationError, MissingApiKeyError, generate_curriculum
 from .schemas import CurriculumRequest, CurriculumResponse, CurriculumSummary
+from .vector_store import (
+    delete_from_vector_db,
+    index_curriculum,
+    search_curricula_semantic,
+)
 
 
 @asynccontextmanager
@@ -24,7 +29,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Generative AI Automated Curriculum Design API",
     version="1.0.0",
-    description="Generates structured curricula via Groq and persists them in SQLite3.",
+    description="Generates structured curricula via Groq, persists them in SQLite3, and indexes embeddings in ChromaDB.",
     lifespan=lifespan,
 )
 
@@ -39,13 +44,15 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health_check():
-    """Return service status and Groq configuration readiness."""
+    """Return service status, Groq configuration, and vector store readiness."""
     api_key = get_groq_api_key()
     configured = bool(api_key and api_key != "your_groq_api_key_here")
     return {
         "status": "ok",
         "groq_configured": configured,
         "model": get_groq_model(),
+        "vector_db": "ChromaDB",
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
     }
 
 
@@ -95,7 +102,7 @@ async def extract_syllabus(file: UploadFile = File(...)):
 
 @app.post("/api/generate", response_model=CurriculumResponse, status_code=status.HTTP_201_CREATED)
 def create_curriculum(request: CurriculumRequest):
-    """Generate a structured curriculum via Groq API and save it to curriculum.db."""
+    """Generate a structured curriculum via Groq API, save to SQLite3, and index in ChromaDB."""
     init_db()
     try:
         generated = generate_curriculum(request)
@@ -104,7 +111,29 @@ def create_curriculum(request: CurriculumRequest):
     except CurriculumGenerationError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    return save_curriculum(request, generated)
+    saved = save_curriculum(request, generated)
+
+    # Index generated curriculum into ChromaDB using all-MiniLM-L6-v2
+    saved_id = saved.get("id") if isinstance(saved, dict) else getattr(saved, "id", None)
+    title = (
+        getattr(request, "course_title", None)
+        or getattr(request, "topic", None)
+        or getattr(request, "title", "Curriculum")
+    )
+    if saved_id is not None:
+        index_curriculum(
+            curriculum_id=str(saved_id),
+            title=str(title),
+            summary_text=f"{title} - {str(generated)[:1500]}",
+        )
+
+    return saved
+
+
+@app.get("/api/search")
+def semantic_search(q: str):
+    """Semantically search saved curricula using ChromaDB embeddings."""
+    return {"query": q, "results": search_curricula_semantic(q)}
 
 
 @app.get("/api/curricula", response_model=List[CurriculumSummary])
@@ -126,8 +155,9 @@ def get_single_curriculum(curriculum_id: int):
 
 @app.delete("/api/curricula/{curriculum_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_curriculum(curriculum_id: int):
-    """Delete a saved curriculum by ID."""
+    """Delete a saved curriculum by ID from SQLite3 and ChromaDB."""
     init_db()
     deleted = delete_curriculum(curriculum_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Curriculum not found.")
+    delete_from_vector_db(str(curriculum_id))
