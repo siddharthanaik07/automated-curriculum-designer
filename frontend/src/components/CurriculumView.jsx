@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  FileDown,
   FolderGit2,
   Layers,
-  Printer,
+  Sparkles,
   Wrench,
 } from "lucide-react";
+import { generateWeeklyQuiz } from "../api/curriculumApi";
 
 const TABS = [
   { id: "all", label: "All Sections" },
@@ -24,8 +26,11 @@ const TABS = [
   { id: "skills", label: "Industry Skills" },
 ];
 
-export default function CurriculumView({ curriculum }) {
+export default function CurriculumView({ curriculum, darkMode }) {
   const [activeTab, setActiveTab] = useState("all");
+  const [quizzes, setQuizzes] = useState({});
+  const [quizLoadingWeek, setQuizLoadingWeek] = useState(null);
+  const [quizError, setQuizError] = useState("");
 
   if (!curriculum) return null;
 
@@ -44,9 +49,7 @@ export default function CurriculumView({ curriculum }) {
   const show = (tabId) => activeTab === "all" || activeTab === tabId;
 
   const handleDownloadJson = () => {
-    const blob = new Blob([JSON.stringify(curriculum, null, 2)], {
-      type: "application/json",
-    });
+    const blob = new Blob([JSON.stringify(curriculum, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     const slug = (overview?.title || "curriculum")
@@ -59,34 +62,62 @@ export default function CurriculumView({ curriculum }) {
     URL.revokeObjectURL(url);
   };
 
+  const handleExportPdf = () => {
+    setActiveTab("all");
+    setTimeout(() => window.print(), 100);
+  };
+
+  const handleGenerateQuiz = async (weekItem) => {
+    setQuizError("");
+    setQuizLoadingWeek(weekItem.week);
+    try {
+      const quiz = await generateWeeklyQuiz({
+        course_title: overview?.title || "Course",
+        week: weekItem.week,
+        unit_title: weekItem.unit_title,
+        focus_topics: weekItem.focus_topics || [],
+        difficulty_level: overview?.difficulty_level || "Intermediate",
+      });
+      setQuizzes((prev) => ({ ...prev, [weekItem.week]: quiz }));
+    } catch (err) {
+      setQuizError(err.message || "Failed to generate quiz.");
+    } finally {
+      setQuizLoadingWeek(null);
+    }
+  };
+
+  const cardClass = darkMode
+    ? "rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-sm text-slate-100"
+    : "rounded-2xl border border-slate-200 bg-white p-6 shadow-sm text-slate-900";
+
+  const subCardClass = darkMode
+    ? "rounded-xl border border-slate-700 bg-slate-900/50 p-4"
+    : "rounded-xl border border-slate-200 bg-slate-50/60 p-4";
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className={cardClass}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-              <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-indigo-700">
+              <span className="rounded-full bg-indigo-500/15 px-2.5 py-1 text-indigo-500">
                 {overview?.difficulty_level}
               </span>
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">
+              <span className="rounded-full bg-slate-500/15 px-2.5 py-1">
                 {overview?.duration_weeks} Weeks
               </span>
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">
+              <span className="rounded-full bg-slate-500/15 px-2.5 py-1">
                 {overview?.weekly_hours} hrs/week
               </span>
               {id && (
-                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-emerald-500">
                   Saved #{id}
                 </span>
               )}
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-              {overview?.title}
-            </h2>
-            {overview?.subtitle && (
-              <p className="text-base text-slate-600">{overview.subtitle}</p>
-            )}
+            <h2 className="text-2xl font-bold tracking-tight">{overview?.title}</h2>
+            {overview?.subtitle && <p className="text-base text-slate-400">{overview.subtitle}</p>}
             {created_at && (
               <p className="text-xs text-slate-400">
                 Generated {new Date(created_at).toLocaleString()}
@@ -98,34 +129,38 @@ export default function CurriculumView({ curriculum }) {
             <button
               type="button"
               onClick={handleDownloadJson}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${darkMode
+                  ? "border-slate-600 bg-slate-700 text-slate-100 hover:bg-slate-600"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
             >
               <Download className="h-4 w-4" />
               Export JSON
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
             >
-              <Printer className="h-4 w-4" />
-              Print
+              <FileDown className="h-4 w-4" />
+              Download PDF
             </button>
           </div>
         </div>
 
         {/* Section Tabs */}
-        <div className="no-print mt-5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-4">
+        <div className="no-print mt-5 flex flex-wrap gap-1.5 border-t border-slate-200/40 pt-4">
           {TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === tab.id
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${activeTab === tab.id
                   ? "bg-indigo-600 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
+                  : darkMode
+                    ? "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
             >
               {tab.label}
             </button>
@@ -135,38 +170,35 @@ export default function CurriculumView({ curriculum }) {
 
       {/* Overview */}
       {show("overview") && overview && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={BookMarked} title="Course Overview" />
-          <p className="mt-3 leading-relaxed text-slate-700">{overview.summary}</p>
+          <p className="mt-3 leading-relaxed opacity-90">{overview.summary}</p>
           <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <InfoCard label="Target Audience" value={overview.target_audience} />
-            <InfoCard label="Prerequisites" value={overview.prerequisites || "None specified"} />
-            <InfoCard label="Teaching Methodology" value={overview.teaching_methodology} />
+            <InfoCard label="Target Audience" value={overview.target_audience} subCardClass={subCardClass} />
+            <InfoCard label="Prerequisites" value={overview.prerequisites || "None specified"} subCardClass={subCardClass} />
+            <InfoCard label="Teaching Methodology" value={overview.teaching_methodology} subCardClass={subCardClass} />
           </div>
         </section>
       )}
 
       {/* Learning Outcomes */}
       {show("outcomes") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={Award} title="Learning Outcomes" count={learning_outcomes.length} />
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             {learning_outcomes.map((item, idx) => (
-              <div
-                key={`${item.code}-${idx}`}
-                className="flex items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-4"
-              >
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+              <div key={`${item.code}-${idx}`} className={`flex items-start gap-3 ${subCardClass}`}>
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-indigo-600">
+                    <span className="text-xs font-bold uppercase tracking-wide text-indigo-500">
                       {item.code}
                     </span>
-                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">
+                    <span className="rounded-md bg-slate-500/15 px-2 py-0.5 text-[11px] font-medium">
                       {item.blooms_level}
                     </span>
                   </div>
-                  <p className="mt-1 text-sm text-slate-800">{item.outcome}</p>
+                  <p className="mt-1 text-sm opacity-90">{item.outcome}</p>
                 </div>
               </div>
             ))}
@@ -176,30 +208,27 @@ export default function CurriculumView({ curriculum }) {
 
       {/* Units */}
       {show("units") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={Layers} title="Course Units" count={units.length} />
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             {units.map((unit) => (
-              <div
-                key={unit.unit_number}
-                className="rounded-xl border border-slate-200 bg-white p-4 transition hover:border-indigo-200"
-              >
+              <div key={unit.unit_number} className={subCardClass}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-500">
                     Unit {unit.unit_number}
                   </span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                  <span className="rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-medium">
                     {unit.estimated_hours} hrs
                   </span>
                 </div>
-                <h4 className="mt-1 text-base font-semibold text-slate-900">{unit.title}</h4>
-                <p className="mt-1.5 text-sm text-slate-600">{unit.description}</p>
+                <h4 className="mt-1 text-base font-semibold">{unit.title}</h4>
+                <p className="mt-1.5 text-sm opacity-80">{unit.description}</p>
                 {unit.topics?.length > 0 && (
                   <ul className="mt-3 flex flex-wrap gap-1.5">
                     {unit.topics.map((topic, idx) => (
                       <li
                         key={idx}
-                        className="rounded-md bg-indigo-50/70 px-2 py-1 text-xs font-medium text-indigo-800"
+                        className="rounded-md bg-indigo-500/15 px-2 py-1 text-xs font-medium text-indigo-400"
                       >
                         {topic}
                       </li>
@@ -212,50 +241,109 @@ export default function CurriculumView({ curriculum }) {
         </section>
       )}
 
-      {/* Weekly Schedule */}
+      {/* Weekly Schedule + Quiz Generator */}
       {show("schedule") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={Calendar} title="Weekly Schedule" count={weekly_schedule.length} />
+          {quizError && (
+            <p className="mt-3 rounded-lg bg-rose-500/15 p-2.5 text-xs text-rose-500">{quizError}</p>
+          )}
           <div className="mt-4 space-y-3">
-            {weekly_schedule.map((item) => (
-              <div
-                key={item.week}
-                className="rounded-xl border border-slate-200 bg-slate-50/50 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
-                      Week {item.week}
-                    </span>
-                    <h4 className="text-sm font-semibold text-slate-900">{item.unit_title}</h4>
+            {weekly_schedule.map((item) => {
+              const weekQuiz = quizzes[item.week];
+              return (
+                <div key={item.week} className={subCardClass}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
+                        Week {item.week}
+                      </span>
+                      <h4 className="text-sm font-semibold">{item.unit_title}</h4>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateQuiz(item)}
+                      disabled={quizLoadingWeek === item.week}
+                      className="no-print inline-flex items-center gap-1.5 rounded-lg bg-indigo-600/15 px-3 py-1.5 text-xs font-semibold text-indigo-500 transition hover:bg-indigo-600 hover:text-white disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {quizLoadingWeek === item.week
+                        ? "Generating Quiz..."
+                        : weekQuiz
+                          ? "Regenerate Quiz"
+                          : "Generate Quiz"}
+                    </button>
                   </div>
+
+                  <div className="mt-3 grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
+                    <BulletList title="Focus Topics" items={item.focus_topics} />
+                    <BulletList title="Learning Activities" items={item.learning_activities} />
+                    <BulletList title="Deliverables" items={item.deliverables} />
+                  </div>
+
+                  {/* Generated Weekly Quiz Panel */}
+                  {weekQuiz && (
+                    <div className="mt-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-4">
+                      <h5 className="text-xs font-bold uppercase tracking-wider text-indigo-500">
+                        Week {item.week} AI Quiz (5 MCQs)
+                      </h5>
+                      <ol className="mt-3 space-y-3 text-xs">
+                        {weekQuiz.questions.map((q, qIdx) => (
+                          <li key={qIdx} className="space-y-1">
+                            <p className="font-semibold">
+                              {qIdx + 1}. {q.question}
+                            </p>
+                            <ul className="grid grid-cols-1 gap-1 pl-3 sm:grid-cols-2">
+                              {q.options.map((opt, oIdx) => (
+                                <li
+                                  key={oIdx}
+                                  className={
+                                    opt === q.correct_answer
+                                      ? "font-semibold text-emerald-500"
+                                      : "opacity-80"
+                                  }
+                                >
+                                  • {opt}
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="pl-3 text-[11px] italic opacity-75">
+                              Answer: {q.correct_answer} — {q.explanation}
+                            </p>
+                          </li>
+                        ))}
+                      </ol>
+                      {weekQuiz.mini_assignment && (
+                        <div className="mt-3 border-t border-indigo-500/20 pt-2 text-xs">
+                          <span className="font-bold text-indigo-500">Mini-Assignment: </span>
+                          {weekQuiz.mini_assignment}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="mt-3 grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
-                  <BulletList title="Focus Topics" items={item.focus_topics} />
-                  <BulletList title="Learning Activities" items={item.learning_activities} />
-                  <BulletList title="Deliverables" items={item.deliverables} />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
       {/* Assignments */}
       {show("assignments") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={ClipboardList} title="Assignments" count={assignments.length} />
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             {assignments.map((asgn, idx) => (
-              <div key={idx} className="rounded-xl border border-slate-200 p-4">
+              <div key={idx} className={subCardClass}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-500">
                     {asgn.type}
                   </span>
-                  <span className="text-xs font-medium text-slate-500">Week {asgn.week}</span>
+                  <span className="text-xs font-medium text-slate-400">Week {asgn.week}</span>
                 </div>
-                <h4 className="mt-2 text-base font-semibold text-slate-900">{asgn.title}</h4>
-                <p className="mt-1 text-sm text-slate-600">{asgn.description}</p>
+                <h4 className="mt-2 text-base font-semibold">{asgn.title}</h4>
+                <p className="mt-1 text-sm opacity-80">{asgn.description}</p>
                 <div className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                   <BulletList title="Deliverables" items={asgn.deliverables} />
                   <BulletList title="Evaluation Criteria" items={asgn.evaluation_criteria} />
@@ -268,32 +356,30 @@ export default function CurriculumView({ curriculum }) {
 
       {/* Mini-Projects */}
       {show("projects") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className={cardClass}>
           <SectionHeader icon={FolderGit2} title="Mini-Projects" count={mini_projects.length} />
           <div className="mt-4 space-y-4">
             {mini_projects.map((proj, idx) => (
-              <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/40 p-5">
+              <div key={idx} className={subCardClass}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-base font-semibold text-slate-900">{proj.title}</h4>
-                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                  <h4 className="text-base font-semibold">{proj.title}</h4>
+                  <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-500">
                     {proj.unit_alignment}
                   </span>
                 </div>
-                <p className="mt-1.5 text-sm text-slate-700">{proj.description}</p>
-
+                <p className="mt-1.5 text-sm opacity-85">{proj.description}</p>
                 {proj.tech_stack?.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {proj.tech_stack.map((tech, tIdx) => (
                       <span
                         key={tIdx}
-                        className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200"
+                        className="rounded-md bg-slate-500/15 px-2 py-0.5 text-xs font-medium"
                       >
                         {tech}
                       </span>
                     ))}
                   </div>
                 )}
-
                 <div className="mt-4 grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
                   <BulletList title="Objectives" items={proj.objectives} />
                   <BulletList title="Milestones" items={proj.milestones} />
@@ -306,33 +392,13 @@ export default function CurriculumView({ curriculum }) {
 
       {/* Industry Skills */}
       {show("skills") && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <SectionHeader icon={Briefcase} title="Industry Skills &amp; Career Alignment" />
+        <section className={cardClass}>
+          <SectionHeader icon={Briefcase} title="Industry Skills & Career Alignment" />
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            <SkillGroup
-              icon={Wrench}
-              title="Technical Skills"
-              items={industry_skills.technical_skills}
-              badgeClass="bg-indigo-50 text-indigo-800"
-            />
-            <SkillGroup
-              icon={Layers}
-              title="Tools & Frameworks"
-              items={industry_skills.tools_and_frameworks}
-              badgeClass="bg-emerald-50 text-emerald-800"
-            />
-            <SkillGroup
-              icon={Award}
-              title="Professional / Soft Skills"
-              items={industry_skills.soft_skills}
-              badgeClass="bg-amber-50 text-amber-800"
-            />
-            <SkillGroup
-              icon={Briefcase}
-              title="Target Job Roles"
-              items={industry_skills.target_roles}
-              badgeClass="bg-slate-100 text-slate-800"
-            />
+            <SkillGroup icon={Wrench} title="Technical Skills" items={industry_skills.technical_skills} subCardClass={subCardClass} />
+            <SkillGroup icon={Layers} title="Tools & Frameworks" items={industry_skills.tools_and_frameworks} subCardClass={subCardClass} />
+            <SkillGroup icon={Award} title="Professional / Soft Skills" items={industry_skills.soft_skills} subCardClass={subCardClass} />
+            <SkillGroup icon={Briefcase} title="Target Job Roles" items={industry_skills.target_roles} subCardClass={subCardClass} />
           </div>
         </section>
       )}
@@ -342,13 +408,13 @@ export default function CurriculumView({ curriculum }) {
 
 function SectionHeader({ icon: Icon, title, count }) {
   return (
-    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+    <div className="flex items-center justify-between border-b border-slate-200/40 pb-3">
       <div className="flex items-center gap-2">
-        <Icon className="h-5 w-5 text-indigo-600" />
-        <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+        <Icon className="h-5 w-5 text-indigo-500" />
+        <h3 className="text-lg font-semibold">{title}</h3>
       </div>
       {typeof count === "number" && (
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+        <span className="rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-semibold">
           {count}
         </span>
       )}
@@ -356,11 +422,11 @@ function SectionHeader({ icon: Icon, title, count }) {
   );
 }
 
-function InfoCard({ label, value }) {
+function InfoCard({ label, value, subCardClass }) {
   return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+    <div className={subCardClass}>
       <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</div>
-      <div className="mt-1 text-sm text-slate-800">{value}</div>
+      <div className="mt-1 text-sm">{value}</div>
     </div>
   );
 }
@@ -369,8 +435,8 @@ function BulletList({ title, items = [] }) {
   if (!items || items.length === 0) return null;
   return (
     <div>
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</div>
-      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{title}</div>
+      <ul className="mt-1.5 list-disc space-y-1 pl-4 opacity-90">
         {items.map((entry, idx) => (
           <li key={idx}>{entry}</li>
         ))}
@@ -379,18 +445,18 @@ function BulletList({ title, items = [] }) {
   );
 }
 
-function SkillGroup({ icon: Icon, title, items = [], badgeClass }) {
+function SkillGroup({ icon: Icon, title, items = [], subCardClass }) {
   return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
-      <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-        <Icon className="h-4 w-4 text-indigo-600" />
+    <div className={subCardClass}>
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <Icon className="h-4 w-4 text-indigo-500" />
         {title}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {items.map((skill, idx) => (
           <span
             key={idx}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium ${badgeClass}`}
+            className="rounded-lg bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-400"
           >
             {skill}
           </span>
