@@ -1,0 +1,22 @@
+# Secrets (NEVER push API keys)
+.env
+backend/.env
+frontend/.env
+
+# Python virtual env, cache & local DB
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+backend/curriculum.db
+
+# Frontend dependencies & build folder
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# OS files
+.DS_Store
+Thumbs.db
