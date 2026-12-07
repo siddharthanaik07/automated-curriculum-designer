@@ -1,23 +1,43 @@
-"""FastAPI entry point for the Automated Curriculum Design System."""
+"""FastAPI entry point for CurricuForge AI."""
 
 from contextlib import asynccontextmanager
 import io
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from pypdf import PdfReader
 
+from .auth import create_access_token, get_current_user, get_optional_user, hash_password, verify_password
 from .config import get_groq_api_key, get_groq_model
-from .database import delete_curriculum, get_curriculum, init_db, list_curricula, save_curriculum
-from .groq_service import CurriculumGenerationError, MissingApiKeyError, generate_curriculum
-from .schemas import CurriculumRequest, CurriculumResponse, CurriculumSummary
-from .vector_store import (
-    delete_from_vector_db,
-    index_curriculum,
-    search_curricula_semantic,
+from .database import (
+    create_user,
+    delete_curriculum,
+    get_curriculum,
+    get_user_by_email,
+    init_db,
+    list_curricula,
+    save_curriculum,
 )
+from .groq_service import (
+    CurriculumGenerationError,
+    MissingApiKeyError,
+    generate_curriculum,
+    generate_weekly_quiz,
+)
+from .schemas import (
+    AuthResponse,
+    CurriculumRequest,
+    CurriculumResponse,
+    CurriculumSummary,
+    QuizRequest,
+    QuizResponse,
+    UserLoginRequest,
+    UserPublic,
+    UserRegisterRequest,
+)
+from .vector_store import delete_from_vector_db, index_curriculum, search_curricula_semantic
 
 
 @asynccontextmanager
@@ -27,9 +47,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Generative AI Automated Curriculum Design API",
-    version="1.0.0",
-    description="Generates structured curricula via Groq, persists them in SQLite3, and indexes embeddings in ChromaDB.",
+    title="CurricuForge AI API",
+    version="2.0.0",
+    description="Generates structured curricula via Groq, persists in SQLite3, indexes in ChromaDB, with JWT Auth & Quizzes.",
     lifespan=lifespan,
 )
 
@@ -44,7 +64,6 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health_check():
-    """Return service status, Groq configuration, and vector store readiness."""
     api_key = get_groq_api_key()
     configured = bool(api_key and api_key != "your_groq_api_key_here")
     return {
@@ -56,54 +75,72 @@ def health_check():
     }
 
 
+# --- Authentication Endpoints ---
+@app.post("/api/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: UserRegisterRequest):
+    init_db()
+    if get_user_by_email(payload.email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered.")
+    user = create_user(payload.name, payload.email, hash_password(payload.password), payload.role)
+    token = create_access_token(user["id"], user["email"], user["role"])
+    return AuthResponse(access_token=token, user=UserPublic(**user))
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login(payload: UserLoginRequest):
+    init_db()
+    user = get_user_by_email(payload.email)
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+    token = create_access_token(user["id"], user["email"], user["role"])
+    return AuthResponse(
+        access_token=token,
+        user=UserPublic(id=user["id"], name=user["name"], email=user["email"], role=user["role"]),
+    )
+
+
+@app.get("/api/auth/me", response_model=UserPublic)
+def me(current_user: dict = Depends(get_current_user)):
+    return UserPublic(**current_user)
+
+
+# --- Syllabus Extraction ---
 @app.post("/api/extract-syllabus")
 async def extract_syllabus(file: UploadFile = File(...)):
-    """Extract plain text from an uploaded .pdf or .txt syllabus file."""
     filename = file.filename or ""
     suffix = Path(filename).suffix.lower()
     if suffix not in {".pdf", ".txt"}:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file type. Please upload a .pdf or .txt file.",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please upload a .pdf or .txt file.")
 
     raw_bytes = await file.read()
     if not raw_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty.",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
 
     try:
         if suffix == ".txt":
-            try:
-                extracted_text = raw_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                extracted_text = raw_bytes.decode("utf-8", errors="replace")
+            extracted_text = raw_bytes.decode("utf-8", errors="replace")
         else:
             reader = PdfReader(io.BytesIO(raw_bytes))
             pages = [(page.extract_text() or "").strip() for page in reader.pages]
             extracted_text = "\n\n".join(text for text in pages if text)
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to read syllabus file: {exc}",
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to read file: {exc}") from exc
 
     extracted_text = extracted_text.strip()
     if not extracted_text:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No readable text could be extracted from the uploaded file.",
-        )
-
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No readable text found.")
     return {"text": extracted_text}
 
 
+# --- Curriculum & Quiz Endpoints ---
 @app.post("/api/generate", response_model=CurriculumResponse, status_code=status.HTTP_201_CREATED)
-def create_curriculum(request: CurriculumRequest):
-    """Generate a structured curriculum via Groq API, save to SQLite3, and index in ChromaDB."""
+def create_curriculum(
+    request: CurriculumRequest,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
     init_db()
+    if current_user and not request.role:
+        request.role = current_user["role"]
     try:
         generated = generate_curriculum(request)
     except MissingApiKeyError as exc:
@@ -111,41 +148,40 @@ def create_curriculum(request: CurriculumRequest):
     except CurriculumGenerationError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    saved = save_curriculum(request, generated)
+    user_id = current_user["id"] if current_user else None
+    saved = save_curriculum(request, generated, user_id=user_id)
 
-    # Index generated curriculum into ChromaDB using all-MiniLM-L6-v2
-    saved_id = saved.get("id") if isinstance(saved, dict) else getattr(saved, "id", None)
-    title = (
-        getattr(request, "course_title", None)
-        or getattr(request, "topic", None)
-        or getattr(request, "title", "Curriculum")
+    index_curriculum(
+        curriculum_id=str(saved.id),
+        title=request.course_title,
+        summary_text=f"{request.course_title} ({request.difficulty_level}) - {generated.overview.summary}",
     )
-    if saved_id is not None:
-        index_curriculum(
-            curriculum_id=str(saved_id),
-            title=str(title),
-            summary_text=f"{title} - {str(generated)[:1500]}",
-        )
-
     return saved
+
+
+@app.post("/api/generate-quiz", response_model=QuizResponse)
+def create_weekly_quiz(request: QuizRequest):
+    try:
+        return generate_weekly_quiz(request)
+    except MissingApiKeyError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except CurriculumGenerationError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/search")
 def semantic_search(q: str):
-    """Semantically search saved curricula using ChromaDB embeddings."""
     return {"query": q, "results": search_curricula_semantic(q)}
 
 
 @app.get("/api/curricula", response_model=List[CurriculumSummary])
-def get_all_curricula():
-    """List previously generated curricula from curriculum.db."""
+def get_all_curricula(current_user: Optional[dict] = Depends(get_optional_user)):
     init_db()
-    return list_curricula()
+    return list_curricula(user_id=current_user["id"] if current_user else None)
 
 
 @app.get("/api/curricula/{curriculum_id}", response_model=CurriculumResponse)
 def get_single_curriculum(curriculum_id: int):
-    """Retrieve a full saved curriculum by ID."""
     init_db()
     record = get_curriculum(curriculum_id)
     if record is None:
@@ -154,10 +190,12 @@ def get_single_curriculum(curriculum_id: int):
 
 
 @app.delete("/api/curricula/{curriculum_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_curriculum(curriculum_id: int):
-    """Delete a saved curriculum by ID from SQLite3 and ChromaDB."""
+def remove_curriculum(
+    curriculum_id: int,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
     init_db()
-    deleted = delete_curriculum(curriculum_id)
+    deleted = delete_curriculum(curriculum_id, user_id=current_user["id"] if current_user else None)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Curriculum not found.")
     delete_from_vector_db(str(curriculum_id))

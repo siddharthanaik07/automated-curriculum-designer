@@ -1,18 +1,46 @@
-"""Pydantic schemas for curriculum generation requests, structured output, and DB records."""
+"""Pydantic schemas for auth, curriculum generation, quizzes, and DB records."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
+# --- Auth Schemas ---
+class UserRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    email: str = Field(..., min_length=5, max_length=150)
+    password: str = Field(..., min_length=6, max_length=100)
+    role: Literal["faculty", "student"] = "student"
+
+
+class UserLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserPublic(BaseModel):
+    id: int
+    name: str
+    email: str
+    role: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserPublic
+
+
+# --- Curriculum Schemas ---
 class CurriculumRequest(BaseModel):
-    course_title: str = Field(..., min_length=2, max_length=200, description="Course title or core subject")
-    target_audience: str = Field(..., min_length=2, max_length=200, description="Intended learner group")
+    course_title: str = Field(..., min_length=2, max_length=200)
+    target_audience: str = Field(..., min_length=2, max_length=200)
     difficulty_level: str = Field(default="Intermediate", min_length=2, max_length=50)
     duration_weeks: int = Field(default=8, ge=1, le=52)
     weekly_hours: int = Field(default=6, ge=1, le=60)
     prerequisites: Optional[str] = Field(default="", max_length=500)
     focus_areas: Optional[str] = Field(default="", max_length=1000)
     college_syllabus: Optional[str] = Field(default=None, max_length=30000)
+    role: Optional[str] = Field(default="student")
 
 
 class Overview(BaseModel):
@@ -96,3 +124,26 @@ class CurriculumSummary(BaseModel):
     difficulty_level: str
     duration_weeks: int
     created_at: str
+
+
+# --- Weekly Quiz Schemas ---
+class QuizRequest(BaseModel):
+    course_title: str
+    week: int
+    unit_title: str
+    focus_topics: List[str] = Field(default_factory=list)
+    difficulty_level: str = "Intermediate"
+
+
+class QuizQuestion(BaseModel):
+    question: str
+    options: List[str]
+    correct_answer: str
+    explanation: str
+
+
+class QuizResponse(BaseModel):
+    week: int
+    unit_title: str
+    questions: List[QuizQuestion]
+    mini_assignment: str

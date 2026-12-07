@@ -1,11 +1,11 @@
-"""Groq API client wrapper for generating structured curriculum JSON."""
+"""Groq API client wrapper for generating structured curricula and weekly quizzes."""
 
 import json
 import re
 from groq import Groq
 
 from .config import get_groq_api_key, get_groq_model
-from .schemas import CurriculumData, CurriculumRequest
+from .schemas import CurriculumData, CurriculumRequest, QuizRequest, QuizResponse
 
 
 class MissingApiKeyError(RuntimeError):
@@ -13,7 +13,7 @@ class MissingApiKeyError(RuntimeError):
 
 
 class CurriculumGenerationError(RuntimeError):
-    """Raised when Groq fails to return valid structured curriculum JSON."""
+    """Raised when Groq fails to return valid structured JSON."""
 
 
 SYSTEM_PROMPT = """You are an expert academic curriculum architect and industry instructional designer.
@@ -96,6 +96,12 @@ Guidelines:
 def _build_user_prompt(req: CurriculumRequest) -> str:
     prerequisites = req.prerequisites.strip() if req.prerequisites else "None specified (adapt to difficulty level)"
     focus_areas = req.focus_areas.strip() if req.focus_areas else "Balanced theory, hands-on labs, and real-world industry practices"
+    role_guidance = (
+        "Tailor the teaching_methodology, learning_activities, and evaluation_criteria for COLLEGE FACULTY (include lecture delivery tips and grading rubrics)."
+        if req.role == "faculty"
+        else "Tailor the teaching_methodology and learning_activities for SELF-STUDY STUDENTS (include practical study milestones and hands-on practice tips)."
+    )
+
     base_prompt = (
         f"Design a complete curriculum for the following course requirements:\n"
         f"- Course Title / Topic: {req.course_title}\n"
@@ -105,6 +111,7 @@ def _build_user_prompt(req: CurriculumRequest) -> str:
         f"- Weekly Effort: {req.weekly_hours} hours/week\n"
         f"- Prerequisites: {prerequisites}\n"
         f"- Focus Areas & Goals: {focus_areas}\n"
+        f"- User Role Mode: {role_guidance}\n"
     )
 
     syllabus = req.college_syllabus.strip() if req.college_syllabus else ""
@@ -122,7 +129,6 @@ def _build_user_prompt(req: CurriculumRequest) -> str:
 
 
 def _extract_json_object(raw_text: str) -> dict:
-    """Parse JSON string, stripping markdown code fences if present."""
     cleaned = raw_text.strip()
     fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
     if fence_match:
@@ -130,17 +136,17 @@ def _extract_json_object(raw_text: str) -> dict:
     return json.loads(cleaned)
 
 
-def generate_curriculum(req: CurriculumRequest) -> CurriculumData:
-    """Call the Groq API and return a validated CurriculumData instance."""
+def _get_groq_client() -> tuple[Groq, str]:
     api_key = get_groq_api_key()
     if not api_key or api_key == "your_groq_api_key_here":
         raise MissingApiKeyError(
             "GROQ_API_KEY is not configured. Add a valid key to backend/.env and restart or retry."
         )
+    return Groq(api_key=api_key), get_groq_model()
 
-    model = get_groq_model()
-    client = Groq(api_key=api_key)
 
+def generate_curriculum(req: CurriculumRequest) -> CurriculumData:
+    client, model = _get_groq_client()
     try:
         completion = client.chat.completions.create(
             model=model,
@@ -160,7 +166,38 @@ def generate_curriculum(req: CurriculumRequest) -> CurriculumData:
         raise CurriculumGenerationError("Groq API returned an empty response.")
 
     try:
-        payload = _extract_json_object(content)
-        return CurriculumData.model_validate(payload)
+        return CurriculumData.model_validate(_extract_json_object(content))
     except Exception as exc:
         raise CurriculumGenerationError(f"Failed to validate structured curriculum JSON: {exc}") from exc
+
+
+def generate_weekly_quiz(req: QuizRequest) -> QuizResponse:
+    """Generate 5 MCQs and 1 mini-assignment for a specific curriculum week."""
+    client, model = _get_groq_client()
+    quiz_prompt = (
+        f"Create a 5-question multiple-choice quiz and 1 practical mini-assignment for:\n"
+        f"- Course: {req.course_title}\n"
+        f"- Week {req.week}: {req.unit_title}\n"
+        f"- Topics: {', '.join(req.focus_topics)}\n"
+        f"- Difficulty: {req.difficulty_level}\n\n"
+        'Return ONLY valid JSON matching this exact schema:\n'
+        '{"week": ' + str(req.week) + ', "unit_title": "' + req.unit_title + '", '
+        '"questions": [{"question": "string", "options": ["A", "B", "C", "D"], '
+        '"correct_answer": "exact matching option text", "explanation": "brief explanation"}], '
+        '"mini_assignment": "1-2 sentence hands-on task"}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You are an academic assessment designer. Return only valid JSON."},
+                {"role": "user", "content": quiz_prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.4,
+            max_tokens=2000,
+        )
+        content = completion.choices[0].message.content
+        return QuizResponse.model_validate(_extract_json_object(content))
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Failed to generate weekly quiz: {exc}") from exc

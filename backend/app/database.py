@@ -1,4 +1,4 @@
-"""SQLite3 persistence layer for generated curricula."""
+"""SQLite3 persistence layer for users and generated curricula."""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -30,12 +30,25 @@ def get_connection() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """Create the curricula table if it does not already exist."""
+    """Create users and curricula tables if they do not already exist."""
     with get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'student',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS curricula (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
                 course_title TEXT NOT NULL,
                 target_audience TEXT NOT NULL,
                 difficulty_level TEXT NOT NULL,
@@ -46,15 +59,55 @@ def init_db() -> None:
             )
             """
         )
+        # Safely migrate existing curricula table if user_id column is missing
+        cols = [row["name"] for row in conn.execute("PRAGMA table_info(curricula)").fetchall()]
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE curricula ADD COLUMN user_id INTEGER")
 
 
-def save_curriculum(request: CurriculumRequest, data: CurriculumData) -> CurriculumResponse:
+# --- User Helpers ---
+def create_user(name: str, email: str, password_hash: str, role: str) -> dict:
+    created_at = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name.strip(), email.strip().lower(), password_hash, role, created_at),
+        )
+        user_id = int(cursor.lastrowid)
+    return {"id": user_id, "name": name.strip(), "email": email.strip().lower(), "role": role}
+
+
+def get_user_by_email(email: str) -> Optional[dict]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, name, email, password_hash, role FROM users WHERE email = ?",
+            (email.strip().lower(),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, name, email, role FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+# --- Curriculum Helpers ---
+def save_curriculum(
+    request: CurriculumRequest,
+    data: CurriculumData,
+    user_id: Optional[int] = None,
+) -> CurriculumResponse:
     """Persist a generated curriculum in SQLite and return the saved record."""
     created_at = datetime.now(timezone.utc).isoformat()
     with get_connection() as conn:
         cursor = conn.execute(
             """
             INSERT INTO curricula (
+                user_id,
                 course_title,
                 target_audience,
                 difficulty_level,
@@ -62,9 +115,10 @@ def save_curriculum(request: CurriculumRequest, data: CurriculumData) -> Curricu
                 request_payload,
                 curriculum_json,
                 created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                user_id,
                 data.overview.title or request.course_title,
                 request.target_audience,
                 request.difficulty_level,
@@ -83,16 +137,27 @@ def save_curriculum(request: CurriculumRequest, data: CurriculumData) -> Curricu
     )
 
 
-def list_curricula() -> List[CurriculumSummary]:
-    """Return all saved curricula ordered newest-first."""
+def list_curricula(user_id: Optional[int] = None) -> List[CurriculumSummary]:
+    """Return saved curricula (filtered by user_id if logged in)."""
     with get_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, course_title, target_audience, difficulty_level, duration_weeks, created_at
-            FROM curricula
-            ORDER BY id DESC
-            """
-        ).fetchall()
+        if user_id is not None:
+            rows = conn.execute(
+                """
+                SELECT id, course_title, target_audience, difficulty_level, duration_weeks, created_at
+                FROM curricula
+                WHERE user_id = ?
+                ORDER BY id DESC
+                """,
+                (user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, course_title, target_audience, difficulty_level, duration_weeks, created_at
+                FROM curricula
+                ORDER BY id DESC
+                """
+            ).fetchall()
 
     return [
         CurriculumSummary(
@@ -126,8 +191,14 @@ def get_curriculum(curriculum_id: int) -> Optional[CurriculumResponse]:
     )
 
 
-def delete_curriculum(curriculum_id: int) -> bool:
-    """Delete a saved curriculum by ID. Returns True if a row was removed."""
+def delete_curriculum(curriculum_id: int, user_id: Optional[int] = None) -> bool:
+    """Delete a saved curriculum by ID."""
     with get_connection() as conn:
-        cursor = conn.execute("DELETE FROM curricula WHERE id = ?", (curriculum_id,))
+        if user_id is not None:
+            cursor = conn.execute(
+                "DELETE FROM curricula WHERE id = ? AND (user_id = ? OR user_id IS NULL)",
+                (curriculum_id, user_id),
+            )
+        else:
+            cursor = conn.execute("DELETE FROM curricula WHERE id = ?", (curriculum_id,))
         return cursor.rowcount > 0
