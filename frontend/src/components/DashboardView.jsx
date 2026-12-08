@@ -14,19 +14,23 @@ import {
 const COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899"];
 
 export default function DashboardView({ items, onNavigate, onSelectCourse, darkMode }) {
-    const totalCourses = items.length;
-    const totalWeeks = items.reduce((sum, i) => sum + (i.duration_weeks || 0), 0);
+    const safeItems = Array.isArray(items) ? items : [];
+    const totalCourses = safeItems.length;
+    const totalWeeks = safeItems.reduce((sum, i) => sum + (i.duration_weeks || 0), 0);
     const avgWeeks = totalCourses ? Math.round(totalWeeks / totalCourses) : 0;
 
     const difficultyCounts = ["Beginner", "Intermediate", "Advanced"].map((level) => ({
         name: level,
-        value: items.filter((i) => i.difficulty_level?.toLowerCase() === level.toLowerCase()).length,
+        value: safeItems.filter((i) => i.difficulty_level?.toLowerCase() === level.toLowerCase()).length,
     })).filter((d) => d.value > 0);
 
-    const durationChartData = items.slice(0, 6).map((i) => ({
-        name: i.course_title.length > 14 ? i.course_title.slice(0, 14) + "…" : i.course_title,
-        weeks: i.duration_weeks,
-    }));
+    const durationChartData = safeItems.slice(0, 6).map((i) => {
+        const title = i.course_title || "Untitled";
+        return {
+            name: title.length > 14 ? title.slice(0, 14) + "…" : title,
+            weeks: i.duration_weeks || 0,
+        };
+    });
 
     const card = darkMode
         ? "rounded-2xl border border-slate-700 bg-slate-800 p-5 shadow-sm"
@@ -67,31 +71,12 @@ export default function DashboardView({ items, onNavigate, onSelectCourse, darkM
             {/* KPI Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <KpiCard icon={BookOpen} label="Total Curricula" value={totalCourses} sub="Saved in SQLite & ChromaDB" card={card} />
-                <KpiCard icon={Clock} label="Total Weeks Designed" value={`${totalWeeks}w`} sub="Across all courses" card={card} />
-                <KpiCard icon={Layers} label="Avg. Course Length" value={`${avgWeeks} weeks`} sub="Structured schedules" card={card} />
+                <KpiCard icon={Clock} label="Total Weeks Designed" value={`${totalWeeks}w`} sub="Across all courses" card={card} /> <KpiCard icon={Layers} label="Avg. Course Length" value={`${avgWeeks} weeks`} sub="Structured schedules" card={card} />
             </div>
 
             {/* Charts Row */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div className={`${card} lg:col-span-7`}>
-                    <h3 className="text-sm font-semibold">Course Duration Overview (Weeks)</h3>
-                    {durationChartData.length === 0 ? (
-                        <p className="mt-8 text-center text-xs text-slate-400">Generate courses to see analytics.</p>
-                    ) : (
-                        <div className="mt-4 h-60 w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <BarChart data={durationChartData}>
-                                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} />
-                                    <YAxis tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} />
-                                    <Tooltip />
-                                    <Bar dataKey="weeks" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                                </BarChart>
-                            </ResponsiveContainer>
-                        </div>
-                    )}
-                </div>
-
-                <div className={`${card} lg:col-span-5`}>
+                <div className={`${card} lg:col-span-7`}> <h3 className="text-sm font-semibold">Course Duration Overview (Weeks)</h3> {durationChartData.length === 0 ? (<p className="mt-8 text-center text-xs text-slate-400">Generate courses to see analytics.</p>) : (<div className="mt-4 h-60 w-full"> <ResponsiveContainer width="100\%" height="100\%"> <BarChart data={durationChartData}> <XAxis dataKey="name" tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} /> <YAxis tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} /> <Tooltip /> <Bar dataKey="weeks" fill="#6366f1" radius={[6, 6, 0, 0]} /> </BarChart> </ResponsiveContainer> </div>)} </div>  <div className={`${card} lg:col-span-5`}>
                     <h3 className="text-sm font-semibold">Difficulty Distribution</h3>
                     {difficultyCounts.length === 0 ? (
                         <p className="mt-8 text-center text-xs text-slate-400">No data yet.</p>
@@ -124,21 +109,21 @@ export default function DashboardView({ items, onNavigate, onSelectCourse, darkM
                         View All <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                 </div>
-                {items.length === 0 ? (
+                {safeItems.length === 0 ? (
                     <div className="mt-6 text-center text-xs text-slate-400">
                         <Sparkles className="mx-auto mb-2 h-6 w-6 opacity-50" />
                         No curricula yet. Click <strong>New Curriculum</strong> to start.
                     </div>
                 ) : (
                     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-                        {items.slice(0, 3).map((item) => (
+                        {safeItems.slice(0, 3).map((item) => (
                             <button
                                 key={item.id}
                                 type="button"
                                 onClick={() => onSelectCourse(item.id)}
                                 className={`rounded-xl border p-4 text-left transition ${darkMode
-                                        ? "border-slate-700 bg-slate-900/50 hover:border-indigo-500"
-                                        : "border-slate-200 bg-slate-50/70 hover:border-indigo-300"
+                                    ? "border-slate-700 bg-slate-900/50 hover:border-indigo-500"
+                                    : "border-slate-200 bg-slate-50/70 hover:border-indigo-300"
                                     }`}
                             >
                                 <div className="truncate text-sm font-semibold">{item.course_title}</div>
