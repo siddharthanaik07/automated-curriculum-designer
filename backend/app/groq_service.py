@@ -1,20 +1,4 @@
-from .schemas import (
-    CurriculumData,
-    CurriculumRequest,
-    GapAnalysisRequest,
-    GapAnalysisResponse,
-    QuizRequest,
-    QuizResponse,
-    AssignmentGenerateRequest,
-FlashcardsResponse,
-RevisionSheetResponse,
-StudyToolRequest,
-TutorRequest,
-TutorResponse,
-)
-
-
-"""Groq API client wrapper for generating structured curricula and weekly quizzes."""
+"""Groq API client wrapper for generating structured curricula, quizzes, tutor responses, and study tools."""
 
 import json
 import re
@@ -22,12 +6,18 @@ from groq import Groq
 
 from .config import get_groq_api_key, get_groq_model
 from .schemas import (
+    AssignmentGenerateRequest,
     CurriculumData,
     CurriculumRequest,
+    FlashcardsResponse,
     GapAnalysisRequest,
     GapAnalysisResponse,
     QuizRequest,
     QuizResponse,
+    RevisionSheetResponse,
+    StudyToolRequest,
+    TutorRequest,
+    TutorResponse,
 )
 
 
@@ -226,59 +216,6 @@ def generate_weekly_quiz(req: QuizRequest) -> QuizResponse:
         raise CurriculumGenerationError(f"Failed to generate weekly quiz: {exc}") from exc
 
 
-def refine_curriculum(existing: CurriculumData, instruction: str) -> CurriculumData:
-    """Refine an existing curriculum JSON according to a user instruction."""
-    client, model = _get_groq_client()
-    refine_prompt = (
-        f"Update the following curriculum JSON based on this instruction: {instruction}\n\n"
-        f"Preserve the exact JSON schema and return ONLY valid JSON.\n\n"
-        f"Current curriculum JSON:\n{existing.model_dump_json()}"
-    )
-    try:
-        completion = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": refine_prompt},
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.3,
-            max_tokens=6000,
-        )
-        content = completion.choices[0].message.content if completion.choices else ""
-        return CurriculumData.model_validate(_extract_json_object(content))
-    except Exception as exc:
-        raise CurriculumGenerationError(f"Failed to refine curriculum: {exc}") from exc
-
-
-def analyze_syllabus_gap(req: GapAnalysisRequest) -> GapAnalysisResponse:
-    """Analyze a college syllabus for alignment and skill gaps against industry expectations."""
-    client, model = _get_groq_client()
-    roles_hint = req.target_roles.strip() if req.target_roles else "Relevant modern industry roles"
-    gap_prompt = (
-        f"Analyze the following syllabus for '{req.course_title}' against industry expectations ({roles_hint}).\n\n"
-        f"Syllabus:\n{req.college_syllabus}\n\n"
-        'Return ONLY valid JSON matching:\n'
-        '{"alignment_score": 0-100, "summary": "string", '
-        '"covered_skills": ["string"], "missing_industry_skills": ["string"], '
-        '"recommended_additions": ["string"]}'
-    )
-    try:
-        completion = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": "You are an industry curriculum auditor. Return only valid JSON."},
-                {"role": "user", "content": gap_prompt},
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.3,
-            max_tokens=2000,
-        )
-        content = completion.choices[0].message.content if completion.choices else ""
-        return GapAnalysisResponse.model_validate(_extract_json_object(content))
-    except Exception as exc:
-        raise CurriculumGenerationError(f"Failed to analyze syllabus gap: {exc}") from exc
-
 def refine_curriculum(current: CurriculumData, instruction: str) -> CurriculumData:
     """Use Groq AI Co-Pilot to modify an existing curriculum based on user instructions."""
     client, model = _get_groq_client()
@@ -335,3 +272,98 @@ def analyze_syllabus_gap(req: GapAnalysisRequest) -> GapAnalysisResponse:
         return GapAnalysisResponse.model_validate(_extract_json_object(content))
     except Exception as exc:
         raise CurriculumGenerationError(f"Failed to analyze syllabus gap: {exc}") from exc
+
+
+def ask_ai_tutor(request: TutorRequest) -> TutorResponse:
+    """Answer a student's conceptual doubt using the current week's context."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"You are a helpful, clear college tutor for the course '{request.course_title}' "
+        f"(Difficulty: {request.difficulty_level}).\n"
+        f"Current Context: Week {request.week_number} - {request.week_topic}.\n"
+        f"Student Question: {request.question}\n\n"
+        "Give a concise, accurate explanation with a small practical example if helpful."
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.4,
+        )
+        answer = (completion.choices[0].message.content or "").strip()
+        return TutorResponse(answer=answer)
+    except Exception as exc:
+        raise CurriculumGenerationError(f"AI Tutor failed: {exc}") from exc
+
+
+def generate_flashcards(request: StudyToolRequest) -> FlashcardsResponse:
+    """Generate 6 interactive front/back flashcards for a specific week."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"Create 6 concise study flashcards for Week {request.week_number} ({request.week_topic}) "
+        f"of the course '{request.course_title}' ({request.difficulty_level}).\n"
+        f"Key concepts: {', '.join(request.key_concepts)}\n\n"
+        "Return ONLY valid JSON matching this exact schema:\n"
+        '{"cards": [{"front": "question or term", "back": "clear concise answer"}]}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            response_format={"type": "json_object"},
+        )
+        raw = _extract_json_object(completion.choices[0].message.content)
+        return FlashcardsResponse.model_validate(raw)
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Flashcards generation failed: {exc}") from exc
+
+
+def generate_revision_sheet(request: StudyToolRequest) -> RevisionSheetResponse:
+    """Generate a 1-page printable revision cheat sheet for a specific week."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"Create a 1-page revision cheat sheet for Week {request.week_number} ({request.week_topic}) "
+        f"of '{request.course_title}' ({request.difficulty_level}).\n"
+        f"Key concepts: {', '.join(request.key_concepts)}\n\n"
+        "Return ONLY valid JSON matching this exact schema:\n"
+        '{"summary": "short paragraph summary", '
+        '"key_definitions": ["Term: concise definition", ...], '
+        '"exam_questions": ["Likely exam/viva question 1", ...]}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            response_format={"type": "json_object"},
+        )
+        raw = _extract_json_object(completion.choices[0].message.content)
+        return RevisionSheetResponse.model_validate(raw)
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Revision sheet generation failed: {exc}") from exc
+
+
+def generate_unit_assignment(request: AssignmentGenerateRequest) -> dict:
+    """Generate a structured lab/assignment with guidelines and grading rubric."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"Design a practical hands-on lab/assignment for Unit {request.unit_number}: "
+        f"'{request.unit_title}' ({request.difficulty_level}).\n"
+        f"Topics covered: {', '.join(request.topics)}\n\n"
+        "Return ONLY valid JSON matching this exact schema:\n"
+        '{"title": "Assignment title", '
+        '"problem_statement": "clear 3-5 sentence task description", '
+        '"guidelines": ["Step/requirement 1", "Step/requirement 2"], '
+        '"rubric": ["Criteria 1 (25%)", "Criteria 2 (25%)", "Criteria 3 (25%)", "Criteria 4 (25%)"]}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.4,
+            response_format={"type": "json_object"},
+        )
+        return _extract_json_object(completion.choices[0].message.content)
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Assignment generation failed: {exc}") from exc
