@@ -147,3 +147,42 @@ class QuizResponse(BaseModel):
     unit_title: str
     questions: List[QuizQuestion]
     mini_assignment: str
+
+
+# --- Refinement & Syllabus Gap Analysis Schemas ---
+class RefineRequest(BaseModel):
+    instruction: str = Field(..., min_length=3, max_length=2000)
+
+
+class GapAnalysisRequest(BaseModel):
+    course_title: str = Field(..., min_length=2, max_length=200)
+    college_syllabus: str = Field(..., min_length=5, max_length=30000)
+    target_roles: Optional[str] = Field(default="", max_length=500)
+
+
+class GapAnalysisResponse(BaseModel):
+    alignment_score: int
+    summary: str
+    covered_skills: List[str] = Field(default_factory=list)
+    missing_industry_skills: List[str] = Field(default_factory=list)
+    recommended_additions: List[str] = Field(default_factory=list)
+
+# --- AI Co-Pilot Refinement Schemas ---
+class RefineRequest(BaseModel):
+    instruction: str = Field(..., min_length=3, max_length=1000)
+
+
+# --- Syllabus Gap / Industry Readiness Schemas ---
+class GapAnalysisRequest(BaseModel):
+    course_title: str = Field(..., min_length=2, max_length=200)
+    target_role: str = Field(default="Software Engineer", min_length=2, max_length=150)
+    syllabus_text: str = Field(..., min_length=20, max_length=30000)
+
+
+class GapAnalysisResponse(BaseModel):
+    readiness_score: int
+    summary: str
+    strengths: List[str] = Field(default_factory=list)
+    missing_skills: List[str] = Field(default_factory=list)
+    outdated_topics: List[str] = Field(default_factory=list)
+    recommended_additions: List[str] = Field(default_factory=list)

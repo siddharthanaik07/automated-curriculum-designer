@@ -114,3 +114,32 @@ export async function generateWeeklyQuiz(payload) {
   });
   return parseResponse(res);
 }
+// --- Inline Edit ---
+export async function updateCurriculum(id, payload) {
+  const res = await fetch(`${API_BASE}/curricula/${id}`, {
+    method: "PUT",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+// --- AI Co-Pilot Refine ---
+export async function refineCurriculum(id, instruction) {
+  const res = await fetch(`${API_BASE}/curricula/${id}/refine`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ instruction }),
+  });
+  return parseResponse(res);
+}
+
+// --- Syllabus Gap / Industry Readiness Analyzer ---
+export async function analyzeSyllabusGap(payload) {
+  const res = await fetch(`${API_BASE}/analyze-gap`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}

@@ -1,3 +1,13 @@
+from .schemas import (
+    CurriculumData,
+    CurriculumRequest,
+    GapAnalysisRequest,
+    GapAnalysisResponse,
+    QuizRequest,
+    QuizResponse,
+)
+
+
 """Groq API client wrapper for generating structured curricula and weekly quizzes."""
 
 import json
@@ -5,7 +15,14 @@ import re
 from groq import Groq
 
 from .config import get_groq_api_key, get_groq_model
-from .schemas import CurriculumData, CurriculumRequest, QuizRequest, QuizResponse
+from .schemas import (
+    CurriculumData,
+    CurriculumRequest,
+    GapAnalysisRequest,
+    GapAnalysisResponse,
+    QuizRequest,
+    QuizResponse,
+)
 
 
 class MissingApiKeyError(RuntimeError):
@@ -201,3 +218,114 @@ def generate_weekly_quiz(req: QuizRequest) -> QuizResponse:
         return QuizResponse.model_validate(_extract_json_object(content))
     except Exception as exc:
         raise CurriculumGenerationError(f"Failed to generate weekly quiz: {exc}") from exc
+
+
+def refine_curriculum(existing: CurriculumData, instruction: str) -> CurriculumData:
+    """Refine an existing curriculum JSON according to a user instruction."""
+    client, model = _get_groq_client()
+    refine_prompt = (
+        f"Update the following curriculum JSON based on this instruction: {instruction}\n\n"
+        f"Preserve the exact JSON schema and return ONLY valid JSON.\n\n"
+        f"Current curriculum JSON:\n{existing.model_dump_json()}"
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": refine_prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.3,
+            max_tokens=6000,
+        )
+        content = completion.choices[0].message.content if completion.choices else ""
+        return CurriculumData.model_validate(_extract_json_object(content))
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Failed to refine curriculum: {exc}") from exc
+
+
+def analyze_syllabus_gap(req: GapAnalysisRequest) -> GapAnalysisResponse:
+    """Analyze a college syllabus for alignment and skill gaps against industry expectations."""
+    client, model = _get_groq_client()
+    roles_hint = req.target_roles.strip() if req.target_roles else "Relevant modern industry roles"
+    gap_prompt = (
+        f"Analyze the following syllabus for '{req.course_title}' against industry expectations ({roles_hint}).\n\n"
+        f"Syllabus:\n{req.college_syllabus}\n\n"
+        'Return ONLY valid JSON matching:\n'
+        '{"alignment_score": 0-100, "summary": "string", '
+        '"covered_skills": ["string"], "missing_industry_skills": ["string"], '
+        '"recommended_additions": ["string"]}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You are an industry curriculum auditor. Return only valid JSON."},
+                {"role": "user", "content": gap_prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.3,
+            max_tokens=2000,
+        )
+        content = completion.choices[0].message.content if completion.choices else ""
+        return GapAnalysisResponse.model_validate(_extract_json_object(content))
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Failed to analyze syllabus gap: {exc}") from exc
+
+def refine_curriculum(current: CurriculumData, instruction: str) -> CurriculumData:
+    """Use Groq AI Co-Pilot to modify an existing curriculum based on user instructions."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"Here is the current curriculum JSON:\n{current.model_dump_json()}\n\n"
+        f"USER REFINEMENT INSTRUCTION:\n{instruction}\n\n"
+        "Apply the user's requested changes carefully while keeping all other valid sections intact. "
+        "Return ONLY the complete updated JSON matching the exact same schema."
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.3,
+            max_tokens=6000,
+        )
+        content = completion.choices[0].message.content
+        return CurriculumData.model_validate(_extract_json_object(content))
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Failed to refine curriculum: {exc}") from exc
+
+
+def analyze_syllabus_gap(req: GapAnalysisRequest) -> GapAnalysisResponse:
+    """Evaluate a college syllabus against modern industry expectations."""
+    client, model = _get_groq_client()
+    prompt = (
+        f"Analyze the following college syllabus for '{req.course_title}' against current 2026 industry "
+        f"expectations for the role of '{req.target_role}'.\n\n"
+        f"SYLLABUS:\n{req.syllabus_text}\n\n"
+        'Return ONLY valid JSON matching this exact schema:\n'
+        '{"readiness_score": integer (0-100), '
+        '"summary": "2-3 sentence executive assessment", '
+        '"strengths": ["string"], '
+        '"missing_skills": ["modern tools/skills missing from syllabus"], '
+        '"outdated_topics": ["legacy or low-value topics if any"], '
+        '"recommended_additions": ["concrete modules/projects to add"]}'
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You are a senior tech hiring manager and curriculum auditor. Return only valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.3,
+            max_tokens=2000,
+        )
+        content = completion.choices[0].message.content
+        return GapAnalysisResponse.model_validate(_extract_json_object(content))
+    except Exception as exc:
+        raise CurriculumGenerationError(f"Failed to analyze syllabus gap: {exc}") from exc

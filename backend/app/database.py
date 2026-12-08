@@ -202,3 +202,42 @@ def delete_curriculum(curriculum_id: int, user_id: Optional[int] = None) -> bool
         else:
             cursor = conn.execute("DELETE FROM curricula WHERE id = ?", (curriculum_id,))
         return cursor.rowcount > 0
+
+def update_curriculum(
+    curriculum_id: int,
+    data: CurriculumData,
+    user_id: Optional[int] = None,
+) -> Optional[CurriculumResponse]:
+    """Update an existing saved curriculum in SQLite."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, created_at, user_id FROM curricula WHERE id = ?",
+            (curriculum_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        if user_id is not None and row["user_id"] is not None and row["user_id"] != user_id:
+            return None
+
+        conn.execute(
+            """
+            UPDATE curricula
+            SET course_title = ?,
+                target_audience = ?,
+                difficulty_level = ?,
+                duration_weeks = ?,
+                curriculum_json = ?
+            WHERE id = ?
+            """,
+            (
+                data.overview.title,
+                data.overview.target_audience,
+                data.overview.difficulty_level,
+                data.overview.duration_weeks,
+                data.model_dump_json(),
+                curriculum_id,
+            ),
+        )
+        created_at = row["created_at"]
+
+    return CurriculumResponse(id=curriculum_id, created_at=created_at, **data.model_dump())

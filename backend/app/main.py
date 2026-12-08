@@ -19,20 +19,27 @@ from .database import (
     init_db,
     list_curricula,
     save_curriculum,
+    update_curriculum,
 )
 from .groq_service import (
     CurriculumGenerationError,
     MissingApiKeyError,
+    analyze_syllabus_gap,
     generate_curriculum,
     generate_weekly_quiz,
+    refine_curriculum,
 )
 from .schemas import (
     AuthResponse,
+    CurriculumData,
     CurriculumRequest,
     CurriculumResponse,
     CurriculumSummary,
+    GapAnalysisRequest,
+    GapAnalysisResponse,
     QuizRequest,
     QuizResponse,
+    RefineRequest,
     UserLoginRequest,
     UserPublic,
     UserRegisterRequest,
@@ -199,3 +206,58 @@ def remove_curriculum(
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Curriculum not found.")
     delete_from_vector_db(str(curriculum_id))
+
+@app.put("/api/curricula/{curriculum_id}", response_model=CurriculumResponse)
+def edit_curriculum(
+    curriculum_id: int,
+    payload: CurriculumData,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    init_db()
+    user_id = current_user["id"] if current_user else None
+    updated = update_curriculum(curriculum_id, payload, user_id=user_id)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Curriculum not found or unauthorized.")
+    index_curriculum(
+        curriculum_id=str(updated.id),
+        title=updated.overview.title,
+        summary_text=f"{updated.overview.title} ({updated.overview.difficulty_level}) - {updated.overview.summary}",
+    )
+    return updated
+
+
+@app.post("/api/curricula/{curriculum_id}/refine", response_model=CurriculumResponse)
+def ai_refine_curriculum(
+    curriculum_id: int,
+    payload: RefineRequest,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    init_db()
+    existing = get_curriculum(curriculum_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Curriculum not found.")
+    try:
+        refined = refine_curriculum(CurriculumData.model_validate(existing.model_dump()), payload.instruction)
+    except MissingApiKeyError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except CurriculumGenerationError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    user_id = current_user["id"] if current_user else None
+    updated = update_curriculum(curriculum_id, refined, user_id=user_id)
+    index_curriculum(
+        curriculum_id=str(updated.id),
+        title=updated.overview.title,
+        summary_text=f"{updated.overview.title} ({updated.overview.difficulty_level}) - {updated.overview.summary}",
+    )
+    return updated
+
+
+@app.post("/api/analyze-gap", response_model=GapAnalysisResponse)
+def syllabus_gap_analysis(payload: GapAnalysisRequest):
+    try:
+        return analyze_syllabus_gap(payload)
+    except MissingApiKeyError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except CurriculumGenerationError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
