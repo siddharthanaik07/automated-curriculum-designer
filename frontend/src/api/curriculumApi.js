@@ -186,3 +186,128 @@ export async function listClassroomCurricula(classroomId) {
   });
   return parseResponse(res);
 }
+
+// --- Student Progress & Faculty Analytics ---
+export async function updateWeekProgress(payload) {
+  const res = await fetch(`${API_BASE}/progress`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function getStudentProgress(curriculumId) {
+  const res = await fetch(`${API_BASE}/progress/${curriculumId}`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function getClassroomAnalytics(classroomId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/analytics`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+// --- Roster & Announcements ---
+export async function getClassroomRoster(classroomId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/roster`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function removeStudentFromClassroom(classroomId, studentId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/students/${studentId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function unpostCurriculumFromClassroom(classroomId, curriculumId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/curricula/${curriculumId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function createAnnouncement(classroomId, payload) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/announcements`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function listAnnouncements(classroomId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/announcements`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+// --- AI Tutor & Study Tools ---
+export async function askAiTutor(payload) {
+  const res = await fetch(`${API_BASE}/tutor/ask`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function generateFlashcards(payload) {
+  const res = await fetch(`${API_BASE}/study-tools/flashcards`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function generateRevisionSheet(payload) {
+  const res = await fetch(`${API_BASE}/study-tools/revision-sheet`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+// --- Assignments & Submissions ---
+export async function generateUnitAssignment(payload) {
+  const res = await fetch(`${API_BASE}/assignments/generate`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function listClassroomAssignments(classroomId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/assignments`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function submitAssignment(assignmentId, payload) {
+  const res = await fetch(`${API_BASE}/assignments/${assignmentId}/submit`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function listAssignmentSubmissions(assignmentId) {
+  const res = await fetch(`${API_BASE}/assignments/${assignmentId}/submissions`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
