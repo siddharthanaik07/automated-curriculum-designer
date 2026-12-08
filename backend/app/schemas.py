@@ -186,3 +186,156 @@ class GapAnalysisResponse(BaseModel):
     missing_skills: List[str] = Field(default_factory=list)
     outdated_topics: List[str] = Field(default_factory=list)
     recommended_additions: List[str] = Field(default_factory=list)
+
+# --- Classroom & Enrollment Schemas ---
+class ClassroomCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    subject: str = Field(..., min_length=2, max_length=120)
+
+
+class ClassroomJoin(BaseModel):
+    join_code: str = Field(..., min_length=4, max_length=12)
+
+
+class ClassroomPostCurriculum(BaseModel):
+    curriculum_id: int
+
+
+class ClassroomResponse(BaseModel):
+    id: int
+    name: str
+    subject: str
+    join_code: str
+    teacher_id: int
+    teacher_name: str
+    student_count: int = 0
+    curricula_count: int = 0
+    created_at: str
+# --- Progress & Analytics Schemas ---
+class WeekProgressUpdate(BaseModel):
+    curriculum_id: int
+    week_number: int
+    completed: Optional[bool] = None
+    quiz_score: Optional[int] = None
+    quiz_total: Optional[int] = None
+
+
+class WeekProgressResponse(BaseModel):
+    curriculum_id: int
+    week_number: int
+    completed: bool
+    quiz_score: Optional[int] = None
+    quiz_total: Optional[int] = None
+    updated_at: str
+
+
+class StudentAnalyticsItem(BaseModel):
+    student_id: int
+    student_name: str
+    student_email: str
+    completed_weeks: int
+    total_weeks: int
+    completion_pct: float
+    avg_quiz_pct: Optional[float] = None
+
+
+class ClassroomAnalyticsResponse(BaseModel):
+    classroom_id: int
+    students: List[StudentAnalyticsItem]
+    week_averages: List[dict]
+
+
+# --- Roster & Announcements Schemas ---
+class RosterStudent(BaseModel):
+    student_id: int
+    name: str
+    email: str
+    joined_at: str
+
+
+class AnnouncementCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=150)
+    content: str = Field(..., min_length=2, max_length=2000)
+
+
+class AnnouncementResponse(BaseModel):
+    id: int
+    classroom_id: int
+    teacher_name: str
+    title: str
+    content: str
+    created_at: str
+
+
+# --- AI Tutor & Study Tools Schemas ---
+class TutorRequest(BaseModel):
+    course_title: str
+    week_number: int
+    week_topic: str
+    difficulty_level: str = "Intermediate"
+    question: str = Field(..., min_length=2, max_length=1000)
+
+
+class TutorResponse(BaseModel):
+    answer: str
+
+
+class StudyToolRequest(BaseModel):
+    course_title: str
+    week_number: int
+    week_topic: str
+    key_concepts: List[str] = Field(default_factory=list)
+    difficulty_level: str = "Intermediate"
+
+
+class FlashcardItem(BaseModel):
+    front: str
+    back: str
+
+
+class FlashcardsResponse(BaseModel):
+    cards: List[FlashcardItem]
+
+
+class RevisionSheetResponse(BaseModel):
+    summary: str
+    key_definitions: List[str]
+    exam_questions: List[str]
+
+
+# --- Assignment & Submission Schemas ---
+class AssignmentGenerateRequest(BaseModel):
+    classroom_id: int
+    curriculum_id: int
+    unit_number: int
+    unit_title: str
+    topics: List[str] = Field(default_factory=list)
+    difficulty_level: str = "Intermediate"
+
+
+class AssignmentResponse(BaseModel):
+    id: int
+    classroom_id: int
+    curriculum_id: int
+    unit_number: int
+    title: str
+    problem_statement: str
+    guidelines: List[str]
+    rubric: List[str]
+    created_at: str
+    submission_count: int = 0
+
+
+class SubmissionCreate(BaseModel):
+    submission_url: str = Field(..., min_length=4, max_length=500)
+    notes: Optional[str] = ""
+
+
+class SubmissionResponse(BaseModel):
+    id: int
+    assignment_id: int
+    student_id: int
+    student_name: str
+    submission_url: str
+    notes: str
+    submitted_at: str

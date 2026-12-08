@@ -114,6 +114,7 @@ export async function generateWeeklyQuiz(payload) {
   });
   return parseResponse(res);
 }
+
 // --- Inline Edit ---
 export async function updateCurriculum(id, payload) {
   const res = await fetch(`${API_BASE}/curricula/${id}`, {
@@ -140,6 +141,48 @@ export async function analyzeSyllabusGap(payload) {
     method: "POST",
     headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+// --- Classrooms ---
+export async function listClassrooms() {
+  const res = await fetch(`${API_BASE}/classrooms`, {
+    headers: getAuthHeaders(),
+  });
+  return parseResponse(res);
+}
+
+export async function createClassroom(payload) {
+  const res = await fetch(`${API_BASE}/classrooms`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function joinClassroom(joinCode) {
+  const res = await fetch(`${API_BASE}/classrooms/join`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ join_code: joinCode }),
+  });
+  return parseResponse(res);
+}
+
+export async function postCurriculumToClassroom(classroomId, curriculumId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/post`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ curriculum_id: curriculumId }),
+  });
+  return parseResponse(res);
+}
+
+export async function listClassroomCurricula(classroomId) {
+  const res = await fetch(`${API_BASE}/classrooms/${classroomId}/curricula`, {
+    headers: getAuthHeaders(),
   });
   return parseResponse(res);
 }

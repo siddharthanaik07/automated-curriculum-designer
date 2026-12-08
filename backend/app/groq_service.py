@@ -5,6 +5,12 @@ from .schemas import (
     GapAnalysisResponse,
     QuizRequest,
     QuizResponse,
+    AssignmentGenerateRequest,
+FlashcardsResponse,
+RevisionSheetResponse,
+StudyToolRequest,
+TutorRequest,
+TutorResponse,
 )
 
 

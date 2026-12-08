@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sun,
   User,
+  Users,
 } from "lucide-react";
 import {
   checkHealth,
@@ -24,6 +25,7 @@ import {
   listCurricula,
 } from "./api/curriculumApi";
 import AuthModal from "./components/AuthModal";
+import ClassroomsView from "./components/ClassroomsView";
 import CurriculumForm from "./components/CurriculumForm";
 import CurriculumView from "./components/CurriculumView";
 import DashboardView from "./components/DashboardView";
@@ -42,7 +44,7 @@ const INITIAL_FORM = {
 };
 
 export default function App() {
-  const [activeView, setActiveView] = useState("dashboard"); // dashboard | studio | library | gap | workspace
+  const [activeView, setActiveView] = useState("dashboard"); // dashboard | studio | classrooms | library | gap | workspace
   const [form, setForm] = useState(INITIAL_FORM);
   const [curriculum, setCurriculum] = useState(null);
   const [history, setHistory] = useState([]);
@@ -53,6 +55,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [showAuth, setShowAuth] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+
+  const isStudent = user?.role === "student";
 
   const refreshHistory = async () => {
     try {
@@ -70,7 +74,12 @@ export default function App() {
 
     if (localStorage.getItem("curricuforge_token")) {
       fetchCurrentUser()
-        .then((u) => setUser(u))
+        .then((u) => {
+          setUser(u);
+          if (u?.role === "student" && activeView === "studio") {
+            setActiveView("classrooms");
+          }
+        })
         .catch(() => localStorage.removeItem("curricuforge_token"));
     }
     refreshHistory();
@@ -78,6 +87,9 @@ export default function App() {
 
   const handleAuthSuccess = (loggedInUser) => {
     setUser(loggedInUser);
+    if (loggedInUser?.role === "student" && activeView === "studio") {
+      setActiveView("classrooms");
+    }
     refreshHistory();
   };
 
@@ -89,14 +101,23 @@ export default function App() {
     refreshHistory();
   };
 
+  const handleNavigate = (view) => {
+    if (isStudent && view === "studio") {
+      setActiveView("classrooms");
+      return;
+    }
+    setActiveView(view);
+  };
+
   const handleGenerate = async (e) => {
     e.preventDefault();
+    if (isStudent) return;
     setError("");
     setGenerating(true);
     try {
       const created = await generateCurriculum({
         ...form,
-        role: user?.role || "student",
+        role: user?.role || "faculty",
       });
       setCurriculum(created);
       await refreshHistory();
@@ -123,6 +144,7 @@ export default function App() {
   };
 
   const handleDeleteSaved = async (id) => {
+    if (isStudent) return;
     setError("");
     try {
       await deleteCurriculum(id);
@@ -138,14 +160,18 @@ export default function App() {
 
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "studio", label: "Curriculum Studio", icon: PlusCircle },
+    ...(!isStudent ? [{ id: "studio", label: "Curriculum Studio", icon: PlusCircle }] : []),
+    { id: "classrooms", label: "Classrooms", icon: Users },
     { id: "library", label: "Library", icon: BookOpen, badge: history.length },
     { id: "gap", label: "Gap Analyzer", icon: ShieldCheck },
     ...(curriculum ? [{ id: "workspace", label: "Active Workspace", icon: FileText }] : []),
   ];
 
   return (
-    <div className={`flex min-h-screen transition-colors ${darkMode ? "bg-slate-900 text-slate-100" : "bg-slate-50 text-slate-900"}`}>
+    <div
+      className={`flex min-h-screen transition-colors ${darkMode ? "bg-slate-900 text-slate-100" : "bg-slate-50 text-slate-900"
+        }`}
+    >
       {/* Left SaaS Navigation Sidebar */}
       <aside
         className={`no-print hidden w-64 shrink-0 flex-col border-r md:flex ${darkMode ? "border-slate-800 bg-slate-950" : "border-slate-200 bg-white"
@@ -169,7 +195,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveView(item.id)}
+                onClick={() => handleNavigate(item.id)}
                 className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold transition ${active
                     ? "bg-indigo-600 text-white shadow-xs"
                     : darkMode
@@ -212,7 +238,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveView(item.id)}
+                onClick={() => handleNavigate(item.id)}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${activeView === item.id ? "bg-indigo-600 text-white" : "bg-slate-500/15"
                   }`}
               >
@@ -296,13 +322,13 @@ export default function App() {
           {activeView === "dashboard" && (
             <DashboardView
               items={history}
-              onNavigate={setActiveView}
+              onNavigate={handleNavigate}
               onSelectCourse={handleSelectSaved}
               darkMode={darkMode}
             />
           )}
 
-          {activeView === "studio" && (
+          {activeView === "studio" && !isStudent && (
             <div className="space-y-6">
               <CurriculumForm
                 form={form}
@@ -311,19 +337,34 @@ export default function App() {
                 loading={generating}
               />
               {generating && (
-                <div className={`rounded-2xl border p-10 text-center shadow-sm ${darkMode ? "border-slate-700 bg-slate-800" : "border-indigo-100 bg-white"}`}>
+                <div
+                  className={`rounded-2xl border p-10 text-center shadow-sm ${darkMode ? "border-slate-700 bg-slate-800" : "border-indigo-100 bg-white"
+                    }`}
+                >
                   <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600" />
-                  <p className="mt-4 text-sm font-semibold">Designing structured curriculum with Groq AI...</p>
+                  <p className="mt-4 text-sm font-semibold">
+                    Designing structured curriculum with Groq AI...
+                  </p>
                 </div>
               )}
             </div>
+          )}
+
+          {activeView === "classrooms" && (
+            <ClassroomsView
+              user={user}
+              facultyCurricula={history}
+              onOpenCourse={handleSelectSaved}
+              onJoinedRoom={refreshHistory}
+              darkMode={darkMode}
+            />
           )}
 
           {activeView === "library" && (
             <LibraryView
               items={history}
               onSelect={handleSelectSaved}
-              onDelete={handleDeleteSaved}
+              onDelete={isStudent ? undefined : handleDeleteSaved}
               loadingId={loadingId}
               darkMode={darkMode}
             />
@@ -335,6 +376,7 @@ export default function App() {
             <CurriculumView
               curriculum={curriculum}
               darkMode={darkMode}
+              isStudent={isStudent}
               onUpdated={(updated) => {
                 setCurriculum(updated);
                 refreshHistory();

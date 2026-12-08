@@ -1,253 +1,288 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Award,
-  BarChart3,
-  BookMarked,
-  Bot,
-  Briefcase,
-  Calendar,
-  CheckCircle2,
-  ClipboardList,
-  Download,
-  Edit3,
-  FileDown,
-  FolderGit2,
-  Layers,
-  RotateCcw,
-  Save,
-  Sparkles,
-  Wrench,
-  X,
-} from "lucide-react";
-import {
-  ResponsiveContainer,
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  Tooltip,
-  PieChart,
-  Pie,
-  Cell,
 } from "recharts";
-import { generateWeeklyQuiz, updateCurriculum } from "../api/curriculumApi";
-import CoPilotDrawer from "./CoPilotDrawer";
+import {
+  Award,
+  BookOpen,
+  Bot,
+  Calendar,
+  CheckCircle2,
+  Download,
+  Edit3,
+  FileJson,
+  HelpCircle,
+  Loader2,
+  Save,
+  Send,
+  Sparkles,
+  X,
+  XCircle,
+} from "lucide-react";
+import {
+  generateWeeklyQuiz,
+  refineCurriculum,
+  updateCurriculum,
+} from "../api/curriculumApi";
 
-const TABS = [
-  { id: "all", label: "All Sections" },
-  { id: "analytics", label: "Analytics" },
-  { id: "overview", label: "Overview" },
-  { id: "outcomes", label: "Learning Outcomes" },
-  { id: "units", label: "Units" },
-  { id: "schedule", label: "Weekly Schedule" },
-  { id: "assignments", label: "Assignments" },
-  { id: "projects", label: "Mini-Projects" },
-  { id: "skills", label: "Industry Skills" },
+const PIE_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6"];
+
+const QUICK_PROMPTS = [
+  "Make Week 3 and Week 4 more hands-on with coding labs",
+  "Add real-world industry case studies to every unit",
+  "Include a capstone project with grading rubric",
+  "Make the weekly schedule lighter for beginners",
 ];
 
-const CHART_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6"];
-
-export default function CurriculumView({ curriculum, darkMode, onUpdated }) {
-  const [activeTab, setActiveTab] = useState("all");
-  const [quizzes, setQuizzes] = useState({});
-  const [quizLoadingWeek, setQuizLoadingWeek] = useState(null);
-  const [quizError, setQuizError] = useState("");
-  const [quizAnswers, setQuizAnswers] = useState({});
-  const [quizSubmitted, setQuizSubmitted] = useState({});
-
+export default function CurriculumView({
+  curriculum,
+  darkMode,
+  onUpdated,
+  isStudent = false,
+}) {
+  const [activeTab, setActiveTab] = useState("overview");
   const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState(null);
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [draft, setDraft] = useState(curriculum);
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState("");
+
+  // AI Co-Pilot Drawer State
   const [showCoPilot, setShowCoPilot] = useState(false);
+  const [coPilotInput, setCoPilotInput] = useState("");
+  const [coPilotLoading, setCoPilotLoading] = useState(false);
+
+  // Interactive Quiz State (keyed by week number)
+  const [quizLoadingWeek, setQuizLoadingWeek] = useState(null);
+  const [quizzes, setQuizzes] = useState({});
+  const [selectedAnswers, setSelectedAnswers] = useState({});
+  const [submittedQuizzes, setSubmittedQuizzes] = useState({});
 
   useEffect(() => {
-    setDraft(curriculum ? JSON.parse(JSON.stringify(curriculum)) : null);
+    setDraft(curriculum);
     setIsEditing(false);
-  }, [curriculum]);
+    setActionError("");
+    setQuizzes({});
+    setSelectedAnswers({});
+    setSubmittedQuizzes({});
+  }, [curriculum?.id]);
 
-  if (!curriculum || !draft) return null;
+  const data = isEditing ? draft : curriculum;
 
-  const current = isEditing ? draft : curriculum;
-  const {
-    id,
-    created_at,
-    overview,
-    learning_outcomes = [],
-    units = [],
-    weekly_schedule = [],
-    assignments = [],
-    mini_projects = [],
-    industry_skills = {},
-  } = current;
+  // Analytics: Estimated hours per unit
+  const unitHoursData = useMemo(() => {
+    return (data?.units || []).map((u, idx) => ({
+      name: `Unit ${u.unit_number || idx + 1}`,
+      hours: Number(u.estimated_hours) || 4,
+    }));
+  }, [data]);
 
-  const show = (tabId) => activeTab === "all" || activeTab === tabId;
+  // Analytics: Bloom's Taxonomy distribution
+  const bloomsData = useMemo(() => {
+    const counts = {};
+    (data?.units || []).forEach((u) => {
+      const level = u.blooms_level || "Apply";
+      counts[level] = (counts[level] || 0) + 1;
+    });
+    return Object.entries(counts).map(([name, value]) => ({ name, value }));
+  }, [data]);
 
-  // Chart data
-  const unitHoursData = units.map((u) => ({
-    name: `U${u.unit_number}`,
-    title: u.title,
-    hours: u.estimated_hours,
-  }));
-
-  const bloomsMap = learning_outcomes.reduce((acc, item) => {
-    const key = item.blooms_level || "Other";
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-  }, {});
-  const bloomsData = Object.entries(bloomsMap).map(([name, value]) => ({ name, value }));
-
-  const handleDownloadJson = () => {
-    const blob = new Blob([JSON.stringify(curriculum, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const slug = (overview?.title || "curriculum")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "");
-    link.href = url;
-    link.download = `${slug || "curriculum"}-${id || "export"}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportPdf = () => {
-    setActiveTab("all");
-    setTimeout(() => window.print(), 100);
-  };
+  if (!data) return null;
 
   const handleSaveEdit = async () => {
-    setSavingEdit(true);
+    setSaving(true);
+    setActionError("");
     try {
-      const { id: _id, created_at: _ts, ...payload } = draft;
+      const { id, created_at, ...payload } = draft;
       const updated = await updateCurriculum(curriculum.id, payload);
-      onUpdated?.(updated);
       setIsEditing(false);
+      onUpdated?.(updated);
     } catch (err) {
-      setQuizError(err.message || "Failed to save changes.");
+      setActionError(err.message || "Failed to save changes.");
     } finally {
-      setSavingEdit(false);
+      setSaving(false);
     }
   };
 
-  const handleGenerateQuiz = async (weekItem) => {
-    setQuizError("");
-    setQuizLoadingWeek(weekItem.week);
+  const handleRefine = async (instructionText) => {
+    const text = (instructionText || coPilotInput).trim();
+    if (!text) return;
+    setCoPilotLoading(true);
+    setActionError("");
     try {
-      const quiz = await generateWeeklyQuiz({
-        course_title: overview?.title || "Course",
-        week: weekItem.week,
-        unit_title: weekItem.unit_title,
-        focus_topics: weekItem.focus_topics || [],
-        difficulty_level: overview?.difficulty_level || "Intermediate",
-      });
-      setQuizzes((prev) => ({ ...prev, [weekItem.week]: quiz }));
-      setQuizSubmitted((prev) => ({ ...prev, [weekItem.week]: false }));
+      const updated = await refineCurriculum(curriculum.id, text);
+      setCoPilotInput("");
+      setShowCoPilot(false);
+      onUpdated?.(updated);
     } catch (err) {
-      setQuizError(err.message || "Failed to generate quiz.");
+      setActionError(err.message || "AI Co-Pilot refinement failed.");
+    } finally {
+      setCoPilotLoading(false);
+    }
+  };
+
+  const handleDownloadJson = () => {
+    const blob = new Blob([JSON.stringify(curriculum, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(curriculum.overview?.title || "curriculum").replace(/\s+/g, "_")}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handlePrintPdf = () => {
+    window.print();
+  };
+
+  const handleGenerateQuiz = async (weekItem) => {
+    const wk = weekItem.week;
+    setQuizLoadingWeek(wk);
+    setActionError("");
+    try {
+      const res = await generateWeeklyQuiz({
+        course_title: curriculum.overview?.title || "Course",
+        week_number: wk,
+        week_topic: weekItem.topic || `Week ${wk}`,
+        key_concepts: weekItem.activities || [],
+        difficulty_level: curriculum.overview?.difficulty_level || "Intermediate",
+      });
+      setQuizzes((prev) => ({ ...prev, [wk]: res.questions || [] }));
+      setSelectedAnswers((prev) => ({ ...prev, [wk]: {} }));
+      setSubmittedQuizzes((prev) => ({ ...prev, [wk]: false }));
+    } catch (err) {
+      setActionError(err.message || "Failed to generate quiz.");
     } finally {
       setQuizLoadingWeek(null);
     }
   };
 
+  const handleSelectOption = (wk, qIdx, optionText) => {
+    if (submittedQuizzes[wk]) return;
+    setSelectedAnswers((prev) => ({
+      ...prev,
+      [wk]: { ...(prev[wk] || {}), [qIdx]: optionText },
+    }));
+  };
+
+  const handleSubmitQuiz = (wk) => {
+    setSubmittedQuizzes((prev) => ({ ...prev, [wk]: true }));
+  };
+
   const cardClass = darkMode
-    ? "rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-sm text-slate-100"
-    : "rounded-2xl border border-slate-200 bg-white p-6 shadow-sm text-slate-900";
+    ? "rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-sm"
+    : "rounded-2xl border border-slate-200 bg-white p-6 shadow-sm";
 
   const subCardClass = darkMode
-    ? "rounded-xl border border-slate-700 bg-slate-900/50 p-4"
-    : "rounded-xl border border-slate-200 bg-slate-50/60 p-4";
+    ? "rounded-xl border border-slate-700 bg-slate-900/60 p-4"
+    : "rounded-xl border border-slate-200 bg-slate-50 p-4";
 
-  const editInput = `w-full rounded-lg border px-2.5 py-1.5 text-sm focus:border-indigo-500 focus:outline-none ${darkMode ? "border-slate-600 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-900"
+  const inputClass = `w-full rounded-xl border px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none ${darkMode
+      ? "border-slate-600 bg-slate-900 text-white"
+      : "border-slate-300 bg-white text-slate-900"
     }`;
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
+      {actionError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-500">
+          {actionError}
+        </div>
+      )}
+
+      {/* Course Header Banner */}
       <div className={cardClass}>
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-              <span className="rounded-full bg-indigo-500/15 px-2.5 py-1 text-indigo-500">
-                {overview?.difficulty_level}
-              </span>
-              <span className="rounded-full bg-slate-500/15 px-2.5 py-1">
-                {overview?.duration_weeks} Weeks
-              </span>
-              <span className="rounded-full bg-slate-500/15 px-2.5 py-1">
-                {overview?.weekly_hours} hrs/week
-              </span>
-              {id && (
-                <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-emerald-500">
-                  Saved #{id}
-                </span>
-              )}
-            </div>
-
+          <div className="flex-1 space-y-2">
             {isEditing ? (
               <input
                 type="text"
-                value={draft.overview.title}
+                value={draft.overview?.title || ""}
                 onChange={(e) =>
-                  setDraft({ ...draft, overview: { ...draft.overview, title: e.target.value } })
+                  setDraft({
+                    ...draft,
+                    overview: { ...draft.overview, title: e.target.value },
+                  })
                 }
-                className={`${editInput} text-xl font-bold`}
+                className={`${inputClass} text-lg font-bold`}
               />
             ) : (
-              <h2 className="text-2xl font-bold tracking-tight">{overview?.title}</h2>
+              <h2 className="text-2xl font-bold">{data.overview?.title}</h2>
             )}
 
-            {overview?.subtitle && <p className="text-base text-slate-400">{overview.subtitle}</p>}
-            {created_at && (
-              <p className="text-xs text-slate-400">
-                Generated {new Date(created_at).toLocaleString()}
-              </p>
-            )}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-full bg-indigo-500/15 px-3 py-1 font-semibold text-indigo-500">
+                {data.overview?.difficulty_level}
+              </span>
+              <span className="rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-500">
+                {data.overview?.duration_weeks} Weeks
+              </span>
+              <span className="rounded-full bg-slate-500/15 px-3 py-1 font-medium text-slate-400">
+                {data.overview?.target_audience}
+              </span>
+            </div>
           </div>
 
-          <div className="no-print flex flex-wrap items-center gap-2">
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
             {isEditing ? (
               <>
                 <button
                   type="button"
                   onClick={handleSaveEdit}
-                  disabled={savingEdit}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <Save className="h-4 w-4" />
-                  {savingEdit ? "Saving..." : "Save Changes"}
+                  {saving ? "Saving..." : "Save Changes"}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setDraft(JSON.parse(JSON.stringify(curriculum)));
+                    setDraft(curriculum);
                     setIsEditing(false);
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-500/30 px-3 py-2 text-xs font-semibold hover:bg-slate-500/10"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-500/30 px-3 py-2 text-xs font-semibold hover:bg-slate-500/10"
                 >
-                  <X className="h-4 w-4" /> Cancel
+                  <X className="h-4 w-4" />
+                  Cancel
                 </button>
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowCoPilot(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-700"
-                >
-                  <Bot className="h-4 w-4" />
-                  AI Co-Pilot
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${darkMode
-                      ? "border-slate-600 bg-slate-700 text-slate-100 hover:bg-slate-600"
-                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
-                >
-                  <Edit3 className="h-4 w-4" />
-                  Edit
-                </button>
+                {!isStudent && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowCoPilot(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-700"
+                    >
+                      <Bot className="h-4 w-4" />
+                      AI Co-Pilot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditing(true)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${darkMode
+                          ? "border-slate-600 bg-slate-700 text-slate-100 hover:bg-slate-600"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                    >
+                      <Edit3 className="h-4 w-4" />
+                      Edit
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadJson}
@@ -256,15 +291,15 @@ export default function CurriculumView({ curriculum, darkMode, onUpdated }) {
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                     }`}
                 >
-                  <Download className="h-4 w-4" />
+                  <FileJson className="h-4 w-4" />
                   JSON
                 </button>
                 <button
                   type="button"
-                  onClick={handleExportPdf}
+                  onClick={handlePrintPdf}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
                 >
-                  <FileDown className="h-4 w-4" />
+                  <Download className="h-4 w-4" />
                   PDF
                 </button>
               </>
@@ -272,470 +307,400 @@ export default function CurriculumView({ curriculum, darkMode, onUpdated }) {
           </div>
         </div>
 
-        {/* Section Tabs */}
-        <div className="no-print mt-5 flex flex-wrap gap-1.5 border-t border-slate-200/40 pt-4">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${activeTab === tab.id
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : darkMode
-                    ? "bg-slate-700 text-slate-300 hover:bg-slate-600"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Visual Analytics */}
-      {show("analytics") && (
-        <section className={cardClass}>
-          <SectionHeader icon={BarChart3} title="Curriculum Analytics" />
-          <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className={subCardClass}>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Estimated Hours per Unit
-              </h4>
-              <div className="mt-3 h-52 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={unitHoursData}>
-                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} />
-                    <YAxis tick={{ fontSize: 11, fill: darkMode ? "#94a3b8" : "#64748b" }} />
-                    <Tooltip />
-                    <Bar dataKey="hours" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className={subCardClass}>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Bloom&apos;s Taxonomy Distribution
-              </h4>
-              <div className="mt-3 h-52 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={bloomsData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={70} label>
-                      {bloomsData.map((_, idx) => (
-                        <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Overview */}
-      {show("overview") && overview && (
-        <section className={cardClass}>
-          <SectionHeader icon={BookMarked} title="Course Overview" />
+        <div className="mt-4">
           {isEditing ? (
             <textarea
               rows={3}
-              value={draft.overview.summary}
+              value={draft.overview?.summary || ""}
               onChange={(e) =>
-                setDraft({ ...draft, overview: { ...draft.overview, summary: e.target.value } })
+                setDraft({
+                  ...draft,
+                  overview: { ...draft.overview, summary: e.target.value },
+                })
               }
-              className={`${editInput} mt-3`}
+              className={inputClass}
             />
           ) : (
-            <p className="mt-3 leading-relaxed opacity-90">{overview.summary}</p>
+            <p className="text-sm leading-relaxed text-slate-400">
+              {data.overview?.summary}
+            </p>
           )}
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <InfoCard label="Target Audience" value={overview.target_audience} subCardClass={subCardClass} />
-            <InfoCard label="Prerequisites" value={overview.prerequisites || "None specified"} subCardClass={subCardClass} />
-            <InfoCard label="Teaching Methodology" value={overview.teaching_methodology} subCardClass={subCardClass} />
+        </div>
+
+        {/* Section Tabs */}
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-500/20 pt-4">
+          {[
+            { id: "overview", label: "Overview & Analytics", icon: Sparkles },
+            { id: "units", label: `Units (${data.units?.length || 0})`, icon: BookOpen },
+            {
+              id: "schedule",
+              label: `Weekly Schedule & Quizzes (${data.weekly_schedule?.length || 0})`,
+              icon: Calendar,
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${activeTab === tab.id
+                    ? "bg-indigo-600 text-white"
+                    : darkMode
+                      ? "bg-slate-700/60 text-slate-300 hover:bg-slate-700"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+              >
+                <Icon className="h-4 w-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* TAB 1: Overview & Analytics */}
+      {activeTab === "overview" && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className={cardClass}>
+            <h3 className="mb-4 text-sm font-bold uppercase tracking-wider text-slate-400">
+              Estimated Hours per Unit
+            </h3>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={unitHoursData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
+                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
+                  <YAxis stroke="#94a3b8" fontSize={12} />
+                  <Tooltip />
+                  <Bar dataKey="hours" fill="#6366f1" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-        </section>
+
+          <div className={cardClass}>
+            <h3 className="mb-4 text-sm font-bold uppercase tracking-wider text-slate-400">
+              Bloom&apos;s Taxonomy Distribution
+            </h3>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={bloomsData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={85}
+                    label
+                  >
+                    {bloomsData.map((_, idx) => (
+                      <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Learning Outcomes */}
+          {data.learning_outcomes?.length > 0 && (
+            <div className={`${cardClass} lg:col-span-2`}>
+              <h3 className="mb-3 flex items-center gap-2 text-base font-bold">
+                <Award className="h-5 w-5 text-indigo-500" />
+                Course Learning Outcomes
+              </h3>
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {data.learning_outcomes.map((item, i) => {
+                  const isObj = typeof item === "object" && item !== null;
+                  const text = isObj ? item.outcome : item;
+                  const code = isObj ? item.code : null;
+                  const blooms = isObj ? item.blooms_level : null;
+                  return (
+                    <li key={i} className={`${subCardClass} flex items-start gap-2 text-sm`}>
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                      <div className="space-y-1">
+                        <div>
+                          {code && (
+                            <span className="mr-1.5 font-bold text-indigo-500">{code}:</span>
+                          )}
+                          <span>{text}</span>
+                        </div>
+                        {blooms && (
+                          <span className="inline-block rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-500">
+                            {blooms}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
 
-      {/* Learning Outcomes */}
-      {show("outcomes") && (
-        <section className={cardClass}>
-          <SectionHeader icon={Award} title="Learning Outcomes" count={learning_outcomes.length} />
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {learning_outcomes.map((item, idx) => (
-              <div key={`${item.code}-${idx}`} className={`flex items-start gap-3 ${subCardClass}`}>
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-indigo-500">
-                      {item.code}
+      {/* TAB 2: Units */}
+      {activeTab === "units" && (
+        <div className="space-y-4">
+          {(data.units || []).map((unit, idx) => (
+            <div key={idx} className={cardClass}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-lg font-bold">
+                  Unit {unit.unit_number || idx + 1}: {unit.title}
+                </h3>
+                <div className="flex items-center gap-2 text-xs">
+                  {unit.blooms_level && (
+                    <span className="rounded-full bg-violet-500/15 px-2.5 py-1 font-semibold text-violet-500">
+                      {unit.blooms_level}
                     </span>
-                    <span className="rounded-md bg-slate-500/15 px-2 py-0.5 text-[11px] font-medium">
-                      {item.blooms_level}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm opacity-90">{item.outcome}</p>
+                  )}
+                  <span className="rounded-full bg-indigo-500/15 px-2.5 py-1 font-semibold text-indigo-500">
+                    {unit.estimated_hours || 4} hrs
+                  </span>
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
+
+              {isEditing ? (
+                <textarea
+                  rows={2}
+                  value={unit.description || ""}
+                  onChange={(e) => {
+                    const updatedUnits = [...draft.units];
+                    updatedUnits[idx] = { ...updatedUnits[idx], description: e.target.value };
+                    setDraft({ ...draft, units: updatedUnits });
+                  }}
+                  className={`${inputClass} mt-3`}
+                />
+              ) : (
+                <p className="mt-2 text-sm text-slate-400">{unit.description}</p>
+              )}
+
+              {unit.topics?.length > 0 && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {unit.topics.map((topic, tIdx) => (
+                    <span
+                      key={tIdx}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium ${darkMode ? "bg-slate-700 text-slate-200" : "bg-slate-100 text-slate-700"
+                        }`}
+                    >
+                      {topic}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       )}
 
-      {/* Units (Editable in Edit Mode) */}
-      {show("units") && (
-        <section className={cardClass}>
-          <SectionHeader icon={Layers} title="Course Units" count={units.length} />
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {units.map((unit, uIdx) => (
-              <div key={unit.unit_number} className={subCardClass}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-500">
-                    Unit {unit.unit_number}
-                  </span>
-                  <span className="rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-medium">
-                    {unit.estimated_hours} hrs
-                  </span>
-                </div>
-                {isEditing ? (
-                  <div className="mt-2 space-y-2">
-                    <input
-                      type="text"
-                      value={draft.units[uIdx].title}
-                      onChange={(e) => {
-                        const updatedUnits = [...draft.units];
-                        updatedUnits[uIdx] = { ...updatedUnits[uIdx], title: e.target.value };
-                        setDraft({ ...draft, units: updatedUnits });
-                      }}
-                      className={`${editInput} font-semibold`}
-                    />
-                    <textarea
-                      rows={2}
-                      value={draft.units[uIdx].description}
-                      onChange={(e) => {
-                        const updatedUnits = [...draft.units];
-                        updatedUnits[uIdx] = { ...updatedUnits[uIdx], description: e.target.value };
-                        setDraft({ ...draft, units: updatedUnits });
-                      }}
-                      className={editInput}
-                    />
+      {/* TAB 3: Weekly Schedule & Interactive Quizzes */}
+      {activeTab === "schedule" && (
+        <div className="space-y-4">
+          {(data.weekly_schedule || []).map((weekItem) => {
+            const wk = weekItem.week;
+            const quizQuestions = quizzes[wk];
+            const userAns = selectedAnswers[wk] || {};
+            const isSubmitted = submittedQuizzes[wk];
+            const score = isSubmitted
+              ? (quizQuestions || []).filter((q, i) => userAns[i] === q.correct_answer).length
+              : 0;
+
+            return (
+              <div key={wk} className={cardClass}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-500">
+                      Week {wk}
+                    </span>
+                    <h3 className="text-lg font-bold">{weekItem.topic}</h3>
                   </div>
-                ) : (
-                  <>
-                    <h4 className="mt-1 text-base font-semibold">{unit.title}</h4>
-                    <p className="mt-1.5 text-sm opacity-80">{unit.description}</p>
-                  </>
-                )}
-                {unit.topics?.length > 0 && (
-                  <ul className="mt-3 flex flex-wrap gap-1.5">
-                    {unit.topics.map((topic, idx) => (
-                      <li
-                        key={idx}
-                        className="rounded-md bg-indigo-500/15 px-2 py-1 text-xs font-medium text-indigo-400"
-                      >
-                        {topic}
-                      </li>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateQuiz(weekItem)}
+                    disabled={quizLoadingWeek === wk}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {quizLoadingWeek === wk ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <HelpCircle className="h-4 w-4" />
+                    )}
+                    {quizLoadingWeek === wk ? "Generating Quiz..." : "Play AI Quiz"}
+                  </button>
+                </div>
+
+                {weekItem.activities?.length > 0 && (
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-400">
+                    {weekItem.activities.map((act, i) => (
+                      <li key={i}>{act}</li>
                     ))}
                   </ul>
                 )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
-      {/* Weekly Schedule + Interactive Quiz Player */}
-      {show("schedule") && (
-        <section className={cardClass}>
-          <SectionHeader icon={Calendar} title="Weekly Schedule & Interactive Quizzes" count={weekly_schedule.length} />
-          {quizError && (
-            <p className="mt-3 rounded-lg bg-rose-500/15 p-2.5 text-xs text-rose-500">{quizError}</p>
-          )}
-          <div className="mt-4 space-y-3">
-            {weekly_schedule.map((item) => {
-              const weekQuiz = quizzes[item.week];
-              const isSubmitted = quizSubmitted[item.week];
-              const score = weekQuiz
-                ? weekQuiz.questions.filter(
-                  (q, idx) => quizAnswers[`${item.week}-${idx}`] === q.correct_answer
-                ).length
-                : 0;
-
-              return (
-                <div key={item.week} className={subCardClass}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
-                        Week {item.week}
-                      </span>
-                      <h4 className="text-sm font-semibold">{item.unit_title}</h4>
+                {/* Interactive Quiz Panel */}
+                {quizQuestions && quizQuestions.length > 0 && (
+                  <div className={`${subCardClass} mt-5 space-y-4`}>
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-bold text-indigo-500">
+                        Week {wk} Interactive AI Quiz
+                      </h4>
+                      {isSubmitted && (
+                        <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-500">
+                          Score: {score} / {quizQuestions.length}
+                        </span>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleGenerateQuiz(item)}
-                      disabled={quizLoadingWeek === item.week}
-                      className="no-print inline-flex items-center gap-1.5 rounded-lg bg-indigo-600/15 px-3 py-1.5 text-xs font-semibold text-indigo-500 transition hover:bg-indigo-600 hover:text-white disabled:opacity-50"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {quizLoadingWeek === item.week
-                        ? "Generating Quiz..."
-                        : weekQuiz
-                          ? "New Quiz"
-                          : "Play AI Quiz"}
-                    </button>
-                  </div>
+                    {quizQuestions.map((q, qIdx) => (
+                      <div key={qIdx} className="space-y-2 border-t border-slate-500/15 pt-3">
+                        <p className="text-sm font-semibold">
+                          {qIdx + 1}. {q.question}
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {(q.options || []).map((opt, oIdx) => {
+                            const isPicked = userAns[qIdx] === opt;
+                            const isCorrect = opt === q.correct_answer;
 
-                  <div className="mt-3 grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
-                    <BulletList title="Focus Topics" items={item.focus_topics} />
-                    <BulletList title="Learning Activities" items={item.learning_activities} />
-                    <BulletList title="Deliverables" items={item.deliverables} />
-                  </div>
+                            let btnStyle = darkMode
+                              ? "border-slate-700 bg-slate-800 hover:border-indigo-500"
+                              : "border-slate-200 bg-white hover:border-indigo-400";
 
-                  {/* Interactive Quiz Player */}
-                  {weekQuiz && (
-                    <div className="mt-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h5 className="text-xs font-bold uppercase tracking-wider text-indigo-500">
-                          Week {item.week} Interactive Quiz ({weekQuiz.questions.length} Questions)
-                        </h5>
-                        {isSubmitted && (
-                          <div className="flex items-center gap-2">
-                            <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-500">
-                              Score: {score} / {weekQuiz.questions.length}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setQuizSubmitted((prev) => ({ ...prev, [item.week]: false }))
+                            if (isSubmitted) {
+                              if (isCorrect) {
+                                btnStyle = "border-emerald-500 bg-emerald-500/15 text-emerald-500";
+                              } else if (isPicked && !isCorrect) {
+                                btnStyle = "border-rose-500 bg-rose-500/15 text-rose-500";
                               }
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-500 hover:underline"
-                            >
-                              <RotateCcw className="h-3 w-3" /> Retake
-                            </button>
-                          </div>
+                            } else if (isPicked) {
+                              btnStyle = "border-indigo-500 bg-indigo-500/15 text-indigo-500";
+                            }
+
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                onClick={() => handleSelectOption(wk, qIdx, opt)}
+                                className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${btnStyle}`}
+                              >
+                                <span>{opt}</span>
+                                {isSubmitted && isCorrect && (
+                                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                                )}
+                                {isSubmitted && isPicked && !isCorrect && (
+                                  <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {isSubmitted && q.explanation && (
+                          <p className="text-xs text-slate-400">
+                            <strong>Explanation:</strong> {q.explanation}
+                          </p>
                         )}
                       </div>
-
-                      <ol className="mt-3 space-y-4 text-xs">
-                        {weekQuiz.questions.map((q, qIdx) => {
-                          const key = `${item.week}-${qIdx}`;
-                          const selected = quizAnswers[key];
-                          return (
-                            <li key={qIdx} className="space-y-2">
-                              <p className="font-semibold">
-                                {qIdx + 1}. {q.question}
-                              </p>
-                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                {q.options.map((opt, oIdx) => {
-                                  const isSelected = selected === opt;
-                                  const isCorrect = opt === q.correct_answer;
-                                  let btnStyle = darkMode
-                                    ? "border-slate-700 bg-slate-800/80 hover:border-indigo-500"
-                                    : "border-slate-200 bg-white hover:border-indigo-400";
-
-                                  if (isSubmitted) {
-                                    if (isCorrect) btnStyle = "border-emerald-500 bg-emerald-500/15 text-emerald-500 font-semibold";
-                                    else if (isSelected) btnStyle = "border-rose-500 bg-rose-500/15 text-rose-500";
-                                  } else if (isSelected) {
-                                    btnStyle = "border-indigo-500 bg-indigo-500/15 text-indigo-500 font-semibold";
-                                  }
-
-                                  return (
-                                    <button
-                                      key={oIdx}
-                                      type="button"
-                                      disabled={isSubmitted}
-                                      onClick={() =>
-                                        setQuizAnswers((prev) => ({ ...prev, [key]: opt }))
-                                      }
-                                      className={`rounded-lg border px-3 py-2 text-left transition ${btnStyle}`}
-                                    >
-                                      {opt}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              {isSubmitted && (
-                                <p className="pl-1 text-[11px] italic opacity-80">
-                                  Explanation: {q.explanation}
-                                </p>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ol>
-
-                      {!isSubmitted && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQuizSubmitted((prev) => ({ ...prev, [item.week]: true }))
-                          }
-                          className="mt-4 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-                        >
-                          Submit & Grade Quiz
-                        </button>
-                      )}
-
-                      {weekQuiz.mini_assignment && (
-                        <div className="mt-4 border-t border-indigo-500/20 pt-3 text-xs">
-                          <span className="font-bold text-indigo-500">Hands-On Mini-Assignment: </span>
-                          {weekQuiz.mini_assignment}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Assignments */}
-      {show("assignments") && (
-        <section className={cardClass}>
-          <SectionHeader icon={ClipboardList} title="Assignments" count={assignments.length} />
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {assignments.map((asgn, idx) => (
-              <div key={idx} className={subCardClass}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-500">
-                    {asgn.type}
-                  </span>
-                  <span className="text-xs font-medium text-slate-400">Week {asgn.week}</span>
-                </div>
-                <h4 className="mt-2 text-base font-semibold">{asgn.title}</h4>
-                <p className="mt-1 text-sm opacity-80">{asgn.description}</p>
-                <div className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                  <BulletList title="Deliverables" items={asgn.deliverables} />
-                  <BulletList title="Evaluation Criteria" items={asgn.evaluation_criteria} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Mini-Projects */}
-      {show("projects") && (
-        <section className={cardClass}>
-          <SectionHeader icon={FolderGit2} title="Mini-Projects" count={mini_projects.length} />
-          <div className="mt-4 space-y-4">
-            {mini_projects.map((proj, idx) => (
-              <div key={idx} className={subCardClass}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-base font-semibold">{proj.title}</h4>
-                  <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-500">
-                    {proj.unit_alignment}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-sm opacity-85">{proj.description}</p>
-                {proj.tech_stack?.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {proj.tech_stack.map((tech, tIdx) => (
-                      <span
-                        key={tIdx}
-                        className="rounded-md bg-slate-500/15 px-2 py-0.5 text-xs font-medium"
-                      >
-                        {tech}
-                      </span>
                     ))}
+
+                    {!isSubmitted && (
+                      <button
+                        type="button"
+                        onClick={() => handleSubmitQuiz(wk)}
+                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        Submit & Grade Quiz
+                      </button>
+                    )}
                   </div>
                 )}
-                <div className="mt-4 grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
-                  <BulletList title="Objectives" items={proj.objectives} />
-                  <BulletList title="Milestones" items={proj.milestones} />
-                </div>
               </div>
-            ))}
-          </div>
-        </section>
+            );
+          })}
+        </div>
       )}
 
-      {/* Industry Skills */}
-      {show("skills") && (
-        <section className={cardClass}>
-          <SectionHeader icon={Briefcase} title="Industry Skills & Career Alignment" />
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            <SkillGroup icon={Wrench} title="Technical Skills" items={industry_skills.technical_skills} subCardClass={subCardClass} />
-            <SkillGroup icon={Layers} title="Tools & Frameworks" items={industry_skills.tools_and_frameworks} subCardClass={subCardClass} />
-            <SkillGroup icon={Award} title="Professional / Soft Skills" items={industry_skills.soft_skills} subCardClass={subCardClass} />
-            <SkillGroup icon={Briefcase} title="Target Job Roles" items={industry_skills.target_roles} subCardClass={subCardClass} />
-          </div>
-        </section>
-      )}
-
-      {showCoPilot && (
-        <CoPilotDrawer
-          curriculumId={curriculum.id}
-          darkMode={darkMode}
-          onClose={() => setShowCoPilot(false)}
-          onRefined={(updated) => onUpdated?.(updated)}
-        />
-      )}
-    </div>
-  );
-}
-
-function SectionHeader({ icon: Icon, title, count }) {
-  return (
-    <div className="flex items-center justify-between border-b border-slate-200/40 pb-3">
-      <div className="flex items-center gap-2">
-        <Icon className="h-5 w-5 text-indigo-500" />
-        <h3 className="text-lg font-semibold">{title}</h3>
-      </div>
-      {typeof count === "number" && (
-        <span className="rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-semibold">
-          {count}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function InfoCard({ label, value, subCardClass }) {
-  return (
-    <div className={subCardClass}>
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</div>
-      <div className="mt-1 text-sm">{value}</div>
-    </div>
-  );
-}
-
-function BulletList({ title, items = [] }) {
-  if (!items || items.length === 0) return null;
-  return (
-    <div>
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{title}</div>
-      <ul className="mt-1.5 list-disc space-y-1 pl-4 opacity-90">
-        {items.map((entry, idx) => (
-          <li key={idx}>{entry}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function SkillGroup({ icon: Icon, title, items = [], subCardClass }) {
-  return (
-    <div className={subCardClass}>
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <Icon className="h-4 w-4 text-indigo-500" />
-        {title}
-      </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {items.map((skill, idx) => (
-          <span
-            key={idx}
-            className="rounded-lg bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-400"
+      {/* AI Co-Pilot Slide-Over Drawer (Faculty Only) */}
+      {!isStudent && showCoPilot && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
+          <div
+            className={`flex h-full w-full max-w-md flex-col p-6 shadow-2xl ${darkMode ? "bg-slate-900 text-white" : "bg-white text-slate-900"
+              }`}
           >
-            {skill}
-          </span>
-        ))}
-      </div>
+            <div className="flex items-center justify-between border-b border-slate-500/20 pb-4">
+              <div className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-violet-500" />
+                <h3 className="text-base font-bold">AI Curriculum Co-Pilot</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCoPilot(false)}
+                className="rounded-lg p-1 hover:bg-slate-500/15"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex-1 space-y-4 overflow-y-auto">
+              <p className="text-xs text-slate-400">
+                Tell the Co-Pilot how to refine this curriculum. It will rewrite the units/schedule
+                and save automatically.
+              </p>
+
+              <div className="space-y-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Quick Prompts
+                </span>
+                {QUICK_PROMPTS.map((prompt, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={coPilotLoading}
+                    onClick={() => handleRefine(prompt)}
+                    className={`block w-full rounded-xl border p-3 text-left text-xs transition ${darkMode
+                        ? "border-slate-700 bg-slate-800 hover:border-violet-500"
+                        : "border-slate-200 bg-slate-50 hover:border-violet-400"
+                      }`}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRefine();
+              }}
+              className="mt-4 flex gap-2 border-t border-slate-500/20 pt-4"
+            >
+              <input
+                type="text"
+                placeholder="Ask Co-Pilot to modify this syllabus..."
+                value={coPilotInput}
+                onChange={(e) => setCoPilotInput(e.target.value)}
+                disabled={coPilotLoading}
+                className={inputClass}
+              />
+              <button
+                type="submit"
+                disabled={coPilotLoading || !coPilotInput.trim()}
+                className="inline-flex shrink-0 items-center justify-center rounded-xl bg-violet-600 px-4 py-2 text-white hover:bg-violet-700 disabled:opacity-50"
+              >
+                {coPilotLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
